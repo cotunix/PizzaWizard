@@ -242,7 +242,7 @@ Status changes go through one transition table, `OrderStatusTransitions`. Custom
 **Guarantee:** exactly one of the two wins, the order ends in the winner's status, and the loser is told. A test runs this race 10 times and checks for exactly one success each time. Customer updates use the same check, so the kitchen can't start an order halfway through an edit.
 
 **Other retries are safe without keys:**
-- An update replaces the whole order, so repeating it gives the same result.
+- An update replaces the whole order, so repeating it gives the same result. If the kitchen started the order between the first attempt and the retry, the retry is told it succeeded, as long as the order already contains exactly that change, rather than getting a misleading `409`.
 - Cancelling an already-cancelled order returns `200`.
 - Setting a status the order already has returns `200`.
 
@@ -296,7 +296,12 @@ Run with `dotnet test PizzaWizard.slnx`, and `node --test PizzaWizard.Web/tests/
   - the kitchen can't skip or reverse a status
   - when a cancel and a kitchen start race, exactly one wins
   - when a customer's change and a kitchen start race, each side's response matches what's stored, and no change lands on a started order
-- **A price change while the service is running (`PriceChangeTests`).** The test changes the tax rate in the database. It then checks that the price list shows the new rate with a new `pricingVersion`, that a submit carrying the old total is refused with the correct new total ($35.47 at 8%), and that submitting the new total places the order. This is the automated version of the manual check in the AI usage note.
+- **A price change while the service is running (`PriceChangeTests`).** The test changes the tax rate in the database. It then checks that the price list shows the new rate with a new `pricingVersion`, that a submit carrying the old total is refused with the correct new total ($35.47 at 8%), and that submitting the new total places the order. A second test covers a retried submit that arrives after a price change: the customer gets back the order already placed, at the price they agreed to, not a "price changed" error for an order that exists. This is the automated version of the manual check in the AI usage note.
+- **Edge cases from the spec (`ApiEdgeCaseTests`):**
+  - **Retried updates:** the same update sent twice gives the same result. A retried update whose first attempt was saved before the kitchen started the order is told it succeeded, rather than getting a misleading `409`. A genuinely new change to a started order is still refused.
+  - **Malformed input:** invalid JSON, wrong types (`"quantity": "two"`), the removed `"None"` tip type and unknown kitchen statuses all get `400`, never a server error, and nothing is saved or changed.
+  - **Promo rules on update:** an update that shrinks an order below $20 keeps SAVE5 but stops applying it, and an update with conflicting codes is refused with the stored order left untouched.
+  - **Limits:** 50 line items is accepted and 51 is refused. Every endpoint returns `404` for an unknown order.
 - **The worst-case race, forced every time (`ConcurrencyTests`).** In the races above, one request usually finishes before the other reads the order, so the status check settles it. Running them showed the `Version` check never actually fired. These tests use a test-only hook in EF Core (`SaveBarrier`) that holds each save until both requests have read the order, so both pass the status check and write against the same version. They check that:
   - the database rejects a save based on a stale version
   - for cancel vs. kitchen start, and for a customer change vs. kitchen start, exactly one request wins and the other gets `409` from the version check

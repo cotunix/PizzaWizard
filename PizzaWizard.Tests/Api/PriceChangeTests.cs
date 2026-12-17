@@ -69,6 +69,33 @@ public class PriceChangeTests(PizzaWizardApiFactory factory) : IClassFixture<Piz
         }
     }
 
+    [Fact]
+    public async Task A_retried_submit_after_a_price_change_returns_the_order_already_placed()
+    {
+        // The first submit succeeds but the phone never sees the response. Prices then change, and
+        // the phone retries the same request with the same key. The customer must get their order
+        // back, at the price they agreed to, not a "price changed" error for an order that exists.
+        var key = Guid.NewGuid().ToString();
+        var first = await Submit(SampleOrder(expectedTotalCents: 3498), key);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var placed = await Read<OrderResponse>(first);
+
+        await SetTaxPercent(8m);
+        try
+        {
+            var retry = await Submit(SampleOrder(expectedTotalCents: 3498), key);
+
+            Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+            var returned = await Read<OrderResponse>(retry);
+            Assert.Equal(placed.Id, returned.Id);
+            Assert.Equal(3498, returned.Totals.TotalCents);
+        }
+        finally
+        {
+            await SetTaxPercent(6.5m);
+        }
+    }
+
     private async Task SetTaxPercent(decimal percent)
     {
         using var scope = factory.Services.CreateScope();
@@ -78,13 +105,13 @@ public class PriceChangeTests(PizzaWizardApiFactory factory) : IClassFixture<Piz
         await db.SaveChangesAsync();
     }
 
-    private async Task<HttpResponseMessage> Submit(OrderRequest request)
+    private async Task<HttpResponseMessage> Submit(OrderRequest request, string? idempotencyKey = null)
     {
         using var message = new HttpRequestMessage(HttpMethod.Post, "/api/orders")
         {
             Content = JsonContent.Create(request, options: Json),
         };
-        message.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        message.Headers.Add("Idempotency-Key", idempotencyKey ?? Guid.NewGuid().ToString());
         return await _client.SendAsync(message);
     }
 

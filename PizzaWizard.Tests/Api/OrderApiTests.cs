@@ -289,7 +289,9 @@ public class OrderApiTests(PizzaWizardApiFactory factory, ITestOutputHelper outp
         var order = await CreateOrder();
         Assert.Equal(HttpStatusCode.OK, (await SetStatus(order.Id, OrderStatus.Started)).StatusCode);
 
-        var update = await _client.PutAsJsonAsync($"/api/orders/{order.Id}", SampleOrder(), Json);
+        // A real change (not a repeat of what's stored, which counts as a harmless retry).
+        var change = new OrderRequest([new LineItemRequest("medium", 1, ["chicken"])], null, null);
+        var update = await _client.PutAsJsonAsync($"/api/orders/{order.Id}", change, Json);
         var cancel = await Cancel(order.Id);
 
         Assert.Equal(HttpStatusCode.Conflict, update.StatusCode);

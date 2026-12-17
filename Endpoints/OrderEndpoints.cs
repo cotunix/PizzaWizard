@@ -111,7 +111,13 @@ public static class OrderEndpoints
             if (order is null)
                 return OrderNotFound(id);
             if (!OrderStatusTransitions.IsCustomerModifiable(order.Status))
+            {
+                // A retried update whose first attempt was saved before the kitchen started the
+                // order: the change is already in place, so say so instead of a misleading 409.
+                if (MatchesStoredOrder(order, request))
+                    return Results.Ok((await LoadAsync(db, id, ct))!.ToResponse());
                 return Conflict($"This order is {order.Status} and can no longer be changed.");
+            }
 
             var pricing = await pricer.PriceAsync(request, ct);
             if (!pricing.IsValid)
@@ -281,6 +287,42 @@ public static class OrderEndpoints
                 ["expectedTotalCents"] = expected,
                 ["quote"] = quote.ToResponse(),
             });
+    }
+
+    /// <summary>
+    /// True if the request asks for exactly what the order already contains: same pizzas in the same
+    /// order, same toppings, tip and promo codes (compared the way the pricer normalises them).
+    /// </summary>
+    private static bool MatchesStoredOrder(Order order, OrderRequest request)
+    {
+        var requested = (request.LineItems ?? new List<LineItemRequest>())
+            .Select(l => (
+                SizeId: l?.SizeId?.Trim().ToLowerInvariant() ?? "",
+                Quantity: l?.Quantity ?? 0,
+                Toppings: string.Join(",", (l?.ToppingIds ?? new List<string>())
+                    .Select(t => t?.Trim().ToLowerInvariant() ?? "")
+                    .Order(StringComparer.Ordinal))))
+            .ToList();
+        var stored = order.LineItems.OrderBy(l => l.Position)
+            .Select(l => (
+                SizeId: l.SizeId,
+                Quantity: l.Quantity,
+                Toppings: string.Join(",", l.Toppings.Select(t => t.ToppingId).Order(StringComparer.Ordinal))))
+            .ToList();
+        if (!requested.SequenceEqual(stored))
+            return false;
+
+        var tip = request.Tip ?? new TipRequest(TipType.Amount, 0m);
+        if (tip.Type != order.TipType || tip.Value != order.TipValue)
+            return false;
+
+        var requestedCodes = (request.PromoCodes ?? new List<string>())
+            .Select(c => c?.Trim().ToUpperInvariant() ?? "")
+            .Where(c => c.Length > 0)
+            .Distinct()
+            .Order(StringComparer.Ordinal);
+        var storedCodes = order.PromoCodes.Select(p => p.Code).Order(StringComparer.Ordinal);
+        return requestedCodes.SequenceEqual(storedCodes);
     }
 
     private static IResult OrderNotFound(Guid id) => Results.Problem(
