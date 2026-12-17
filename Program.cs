@@ -45,3 +45,6 @@ app.MapOrderEndpoints();
 app.MapKitchenEndpoints();
 
 app.Run();
+
+// Lets the test project start the API in memory with WebApplicationFactory<Program>.
+public partial class Program { }

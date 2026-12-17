@@ -15,4 +15,12 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" />
   </ItemGroup>
 
+  <!-- The test project lives in a subfolder; keep its files out of the web project's build. -->
+  <ItemGroup>
+    <Compile Remove="PizzaWizard.Tests/**" />
+    <Content Remove="PizzaWizard.Tests/**" />
+    <None Remove="PizzaWizard.Tests/**" />
+    <EmbeddedResource Remove="PizzaWizard.Tests/**" />
+  </ItemGroup>
+
 </Project>

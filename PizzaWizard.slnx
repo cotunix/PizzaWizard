@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="PizzaWizard.csproj" />
+  <Project Path="PizzaWizard.Tests/PizzaWizard.Tests.csproj" />
+</Solution>
