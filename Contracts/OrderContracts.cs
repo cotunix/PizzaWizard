@@ -87,6 +87,22 @@ public record OrderResponse(
     DateTime UpdatedAtUtc,
     DateTime StatusChangedAtUtc);
 
+/// <summary>
+/// The kitchen's view of an order: what to make and where it is in the lifecycle. It deliberately
+/// leaves out promo codes. The kitchen doesn't need them, and with no authentication (per the
+/// brief) anyone who finds the kitchen endpoints could otherwise read other customers' codes.
+/// </summary>
+public record KitchenOrderResponse(
+    Guid Id,
+    OrderStatus Status,
+    int Version,
+    IReadOnlyList<LineItemResponse> LineItems,
+    MoneyBreakdown Totals,
+    string Description,
+    DateTime CreatedAtUtc,
+    DateTime UpdatedAtUtc,
+    DateTime StatusChangedAtUtc);
+
 public record SizeResponse(string Id, string Name, decimal BasePrice, long BasePriceCents);
 
 public record ToppingCategoryResponse(

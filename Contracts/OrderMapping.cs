@@ -34,6 +34,28 @@ public static class OrderMapping
             string.Join("\n", lines.Select(l => l.Description)));
     }
 
+    /// <summary>The kitchen's view: the same order without promo codes or tip details.</summary>
+    public static KitchenOrderResponse ToKitchenResponse(this Order o)
+    {
+        var full = o.ToResponse();
+        return new KitchenOrderResponse(
+            full.Id, full.Status, full.Version, full.LineItems, full.Totals, full.Description,
+            full.CreatedAtUtc, full.UpdatedAtUtc, full.StatusChangedAtUtc);
+    }
+
+    /// <summary>
+    /// For a promo code on a stored order that gave no discount, says why, matching the price
+    /// preview's wording. Null when the code was applied.
+    /// </summary>
+    private static string? NotAppliedMessage(Order order, OrderPromoCode promo)
+    {
+        if (promo.DiscountCents > 0)
+            return null;
+        if (promo.PromoCode?.MinimumSubtotalExclusiveCents is long min && order.SubtotalCents <= min)
+            return OrderPricer.BelowMinimumMessage(promo.Code, min);
+        return $"{promo.Code} didn't reduce this order's total.";
+    }
+
     /// <summary>Built from the stored price snapshot, not re-priced, so it shows what was charged.</summary>
     public static OrderResponse ToResponse(this Order o)
     {
@@ -63,7 +85,7 @@ public static class OrderMapping
             lines,
             o.PromoCodes.OrderBy(p => p.Code, StringComparer.Ordinal)
                 .Select(p => new PromoResponse(
-                    p.Code, p.DiscountCents > 0, Money.ToDollars(p.DiscountCents), p.DiscountCents, null))
+                    p.Code, p.DiscountCents > 0, Money.ToDollars(p.DiscountCents), p.DiscountCents, NotAppliedMessage(o, p)))
                 .ToList(),
             new TipRequest(o.TipType, o.TipValue),
             MoneyBreakdown.FromCents(o.SubtotalCents, o.DiscountCents, o.TaxCents, o.TipCents, o.TotalCents),

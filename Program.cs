@@ -6,8 +6,6 @@ using PizzaWizard.Pricing;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
 
@@ -38,14 +36,14 @@ using (var scope = app.Services.CreateScope())
     db.Database.EnsureCreated();
 }
 
-// Configure the HTTP request pipeline.
+// OpenAPI document at /openapi/v1.json, in Development only.
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
 
+// HTTP only (see the README's cut list), so there is no HTTPS redirection.
 app.UseCors();
-app.UseHttpsRedirection();
 
 app.MapMenuEndpoints();
 app.MapOrderEndpoints();

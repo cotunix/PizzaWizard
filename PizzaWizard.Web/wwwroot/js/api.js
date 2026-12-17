@@ -21,11 +21,6 @@ export function escapeHtml(value) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
-/** The service stores UTC times; add a Z if the string has no zone so the browser doesn't read it as local. */
-export function parseUtc(value) {
-  return new Date(/Z$|[+-]\d\d:\d\d$/.test(value) ? value : `${value}Z`);
-}
-
 export class ApiError extends Error {
   constructor(message, { status = 0, errors = null, retryable = false, data = null } = {}) {
     super(message);
@@ -114,8 +109,3 @@ export const updateOrder = (id, order, onRetry) =>
 
 export const cancelOrder = (id, onRetry) =>
   withRetry(() => request("POST", `/api/orders/${encodeURIComponent(id)}/cancel`), { onRetry });
-
-export const listOrders = () => request("GET", "/api/kitchen/orders");
-
-export const setStatus = (id, status, onRetry) =>
-  withRetry(() => request("PUT", `/api/kitchen/orders/${encodeURIComponent(id)}/status`, { body: { status } }), { onRetry });

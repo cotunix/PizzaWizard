@@ -25,6 +25,10 @@ public sealed class OrderPricer(PizzaWizardDbContext db, IOptions<PricingOptions
         return Calculate(request, sizes, toppings, promos, taxPercent, options.Value);
     }
 
+    /// <summary>Why a promo code on the order gave no discount. Shared with stored-order responses.</summary>
+    public static string BelowMinimumMessage(string code, long minimumSubtotalExclusiveCents) =>
+        $"{code} needs an order over {Money.Format(minimumSubtotalExclusiveCents)} before tax, so it wasn't applied.";
+
     /// <summary>Pure pricing function: no database, so it can be unit tested directly.</summary>
     public static PricingResult Calculate(
         OrderRequest request,
@@ -172,8 +176,7 @@ public sealed class OrderPricer(PizzaWizardDbContext db, IOptions<PricingOptions
         {
             if (promo.MinimumSubtotalExclusiveCents is long min && subtotal <= min)
             {
-                pricedPromos.Add(new PricedPromo(promo.Code, false, 0,
-                    $"{promo.Code} needs an order over {Money.Format(min)} before tax, so it wasn't applied."));
+                pricedPromos.Add(new PricedPromo(promo.Code, false, 0, BelowMinimumMessage(promo.Code, min)));
                 continue;
             }
 

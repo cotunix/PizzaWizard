@@ -56,8 +56,8 @@ Every amount in a response is sent twice: in dollars with two decimal places for
 | GET | `/api/orders/{id}` | The order, its status, description and charged totals |
 | PUT | `/api/orders/{id}` | Replace the order's contents. Only while `NotStarted` |
 | POST | `/api/orders/{id}/cancel` | Cancel. Only while `NotStarted` |
-| GET | `/api/kitchen/orders?status=NotStarted` | Restaurant: list orders (status filter optional) |
-| PUT | `/api/kitchen/orders/{id}/status` | Restaurant: move an order to its next status |
+| GET | `/api/kitchen/orders?status=NotStarted` | Restaurant: list orders (status filter optional). The kitchen's view of an order leaves out promo codes |
+| PUT | `/api/kitchen/orders/{id}/status` | Restaurant: move an order to its next status. Replies with the kitchen's view (no promo codes) |
 
 **Submit an order**
 ```http
@@ -141,7 +141,7 @@ Key Placed    Order     Status                 Total  Press key to    Pizzas
 | **R** | Refresh now |
 | **Q** | Quit (the run scripts then stop the service and the builder too) |
 
-If the customer cancelled an order since the last refresh, pressing its key shows the service's `409` message instead of starting it. The same is available in a browser at **http://localhost:5200/kitchen.html**, or by calling the endpoint above directly, for example from `PizzaWizard.http`.
+If the customer cancelled an order since the last refresh, pressing its key shows the service's `409` message instead of starting it. You can also call the endpoint above directly, for example from `PizzaWizard.http`. The customer web UI deliberately has no kitchen page or link: the kitchen sees every order, so it doesn't belong on the customer site.
 
 ## Assumptions
 
@@ -171,7 +171,7 @@ Each place the requirements left open, and what I decided.
 18. **A customer is never charged a total they weren't shown.** If prices changed after the page loaded, the submit is refused, and the page reloads prices and shows the new total for the customer to accept by submitting again. (An API client that leaves out `expectedTotalCents` is simply charged the current price.)
 19. **Promo codes aren't published.** The price list doesn't include them; each code is looked up when the customer applies it, so the list of valid codes can't be read from the menu. Codes could still be guessed one at a time; rate limiting is on the cut list.
 20. **The order ID is what lets someone see or change an order.** There are no customer accounts (per the brief), so anyone with the ID can see, change or cancel that order. IDs are random GUIDs, so they can't be guessed.
-21. **The kitchen endpoints have no authentication**, per the brief.
+21. **The kitchen endpoints have no authentication**, per the brief. To limit what that exposes, the kitchen's view of an order leaves out promo codes (the kitchen doesn't need them to make pizzas), and the customer site doesn't link to anything kitchen-related. Promo codes are never shown to a customer unless they typed them in: the price list doesn't include them, the page's code doesn't contain any, and each code is looked up only when entered. **This is not real protection:** the kitchen list still exposes every order ID, and an order ID is enough to read that order, codes included, through the customer endpoint. The fix is authentication for the kitchen endpoints, which is on the cut list.
 22. **Description format:** one line per line item, like `2 x Large pizza with Bacon, Pepperoni`. Toppings are listed alphabetically, and a pizza without toppings says `with no toppings`.
 23. **Idempotency keys never expire.** Fine for this exercise; see the cut list.
 
@@ -191,7 +191,7 @@ Each place the requirements left open, and what I decided.
 5. Tip.
 6. Total.
 
-`Calculate` is a pure function of the order, the menu, the promo codes and the settings. It doesn't touch the database, so it can be tested on its own.
+`Calculate` is a pure function of the order, the menu, the promo codes, the tax rate and the limits. It doesn't touch the database, so it can be tested on its own.
 
 **It runs in both places: the browser for the running total, and the server as the authority.**
 
@@ -250,12 +250,12 @@ Status changes go through one transition table, `OrderStatusTransitions`. Custom
 
 **Cut or faked:**
 - **No authentication**, per the brief. Anyone with an order ID can change that order, and the kitchen endpoints are open.
-- **The kitchen is manual** (a console app and a web page), not a timer, so a reviewer can control timing when trying the cancel race.
+- **The kitchen is manual** (a console app), not a timer, so a reviewer can control timing when trying the cancel race.
 - **`EnsureCreated` instead of migrations.** A schema change means deleting the database file.
 - **Idempotency keys never expire,** and are stored as a column on the order rather than in a separate table.
 - **No Docker Compose;** the run scripts cover the "one command" requirement.
 - **The UI has no automated tests in the repo.**
-- **The service runs over HTTP only;** the HTTPS profile isn't set up for the UI's cross-origin calls.
+- **The service runs over HTTP only.** There's no HTTPS profile or redirection; a real deployment would put TLS in front of it.
 - **The pricing rules exist twice (C# and JavaScript).** The shared test cases keep them in step, but a change to the rules means editing both files. Next step: generate the JS from one definition, or run the C# pricer in the browser via WebAssembly.
 - **No rate limiting,** for example on promo code lookups.
 
@@ -302,6 +302,7 @@ Run with `dotnet test PizzaWizard.slnx`, and `node --test PizzaWizard.Web/tests/
   - **Malformed input:** invalid JSON, wrong types (`"quantity": "two"`), the removed `"None"` tip type and unknown kitchen statuses all get `400`, never a server error, and nothing is saved or changed.
   - **Promo rules on update:** an update that shrinks an order below $20 keeps SAVE5 but stops applying it, and an update with conflicting codes is refused with the stored order left untouched.
   - **Limits:** 50 line items is accepted and 51 is refused. Every endpoint returns `404` for an unknown order.
+  - **Promo codes stay private:** the kitchen's order list and its status-change replies never contain promo codes, while the customer's own view of their order still does.
 - **The worst-case race, forced every time (`ConcurrencyTests`).** In the races above, one request usually finishes before the other reads the order, so the status check settles it. Running them showed the `Version` check never actually fired. These tests use a test-only hook in EF Core (`SaveBarrier`) that holds each save until both requests have read the order, so both pass the status check and write against the same version. They check that:
   - the database rejects a save based on a stale version
   - for cancel vs. kitchen start, and for a customer change vs. kitchen start, exactly one request wins and the other gets `409` from the version check

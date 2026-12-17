@@ -125,8 +125,13 @@ public class ApiEdgeCaseTests(PizzaWizardApiFactory factory) : IClassFixture<Piz
         var promo = Assert.Single(updated.Promos);
         Assert.Equal("SAVE5", promo.Code);
         Assert.False(promo.Applied);
+        Assert.Equal("SAVE5 needs an order over $20.00 before tax, so it wasn't applied.", promo.Message);
         Assert.Equal(0, updated.Totals.DiscountCents);
         Assert.Equal(500 + 33, updated.Totals.TotalCents); // $5.00 + 6.5% tax (32.5 cents rounds up to 33)
+
+        // The explanation is kept with the order, not just returned once.
+        var stored = Assert.Single((await Get(order.Id)).Promos);
+        Assert.Equal(promo.Message, stored.Message);
     }
 
     [Fact]
@@ -172,6 +177,28 @@ public class ApiEdgeCaseTests(PizzaWizardApiFactory factory) : IClassFixture<Piz
         Assert.Equal(HttpStatusCode.NotFound, (await SetStatus(id, OrderStatus.Started)).StatusCode);
     }
 
+    // ---- Promo codes stay private ----
+
+    [Fact]
+    public async Task Kitchen_responses_never_include_promo_codes()
+    {
+        var order = await CreateOrder(); // uses SAVE5
+
+        var list = await _client.GetStringAsync("/api/kitchen/orders");
+        var started = await SetStatus(order.Id, OrderStatus.Started);
+        var startedBody = await started.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+        foreach (var body in new[] { list, startedBody })
+        {
+            Assert.DoesNotContain("SAVE5", body);
+            Assert.DoesNotContain("promos", body, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // The customer's own view of their order still shows the code they used.
+        Assert.Equal("SAVE5", Assert.Single((await Get(order.Id)).Promos).Code);
+    }
+
     // ---- Helpers ----
 
     private async Task<HttpResponseMessage> Submit(OrderRequest request)
@@ -201,7 +228,7 @@ public class ApiEdgeCaseTests(PizzaWizardApiFactory factory) : IClassFixture<Piz
         (await _client.GetFromJsonAsync<OrderResponse>($"/api/orders/{id}", Json))!;
 
     private async Task<int> CountOrders() =>
-        (await _client.GetFromJsonAsync<List<OrderResponse>>("/api/kitchen/orders", Json))!.Count;
+        (await _client.GetFromJsonAsync<List<KitchenOrderResponse>>("/api/kitchen/orders", Json))!.Count;
 
     private static async Task<T> Read<T>(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<T>(Json))!;

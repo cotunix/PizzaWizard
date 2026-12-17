@@ -147,7 +147,7 @@ public static class OrderEndpoints
 
         // Cancel is a status change, not a delete: the order is kept with status Cancelled.
         group.MapPost("/{id:guid}/cancel", (Guid id, PizzaWizardDbContext db, CancellationToken ct) =>
-            ChangeStatusAsync(db, id, OrderStatus.Cancelled, ct))
+            ChangeStatusAsync(db, id, OrderStatus.Cancelled, ct, forKitchen: false))
         .WithName("CancelOrder");
 
         return app;
@@ -157,8 +157,9 @@ public static class OrderEndpoints
     /// Moves an order to <paramref name="target"/> if the transition is allowed. Asking for the
     /// status the order already has succeeds without changing anything, so retries are safe.
     /// </summary>
+    /// <param name="forKitchen">Reply with the kitchen's view (no promo codes) rather than the customer's.</param>
     internal static async Task<IResult> ChangeStatusAsync(
-        PizzaWizardDbContext db, Guid id, OrderStatus target, CancellationToken ct)
+        PizzaWizardDbContext db, Guid id, OrderStatus target, CancellationToken ct, bool forKitchen)
     {
         var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == id, ct);
         if (order is null)
@@ -190,14 +191,14 @@ public static class OrderEndpoints
         }
 
         db.ChangeTracker.Clear();
-        var saved = await LoadAsync(db, id, ct);
-        return Results.Ok(saved!.ToResponse());
+        var saved = (await LoadAsync(db, id, ct))!;
+        return forKitchen ? Results.Ok(saved.ToKitchenResponse()) : Results.Ok(saved.ToResponse());
     }
 
     internal static IQueryable<Order> WithDetails(this IQueryable<Order> orders) => orders
         .Include(o => o.LineItems).ThenInclude(l => l.Size)
         .Include(o => o.LineItems).ThenInclude(l => l.Toppings).ThenInclude(t => t.Topping)
-        .Include(o => o.PromoCodes)
+        .Include(o => o.PromoCodes).ThenInclude(p => p.PromoCode)
         .AsSplitQuery();
 
     private static Task<Order?> LoadAsync(PizzaWizardDbContext db, Guid id, CancellationToken ct) =>

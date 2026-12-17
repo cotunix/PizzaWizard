@@ -210,7 +210,7 @@ public class OrderApiTests(PizzaWizardApiFactory factory, ITestOutputHelper outp
         var firstOrder = await Read<OrderResponse>(first);
         Assert.Equal(firstOrder.Id, (await Read<OrderResponse>(retry)).Id);
 
-        var all = await Read<List<OrderResponse>>(await _client.GetAsync("/api/kitchen/orders"));
+        var all = await Read<List<KitchenOrderResponse>>(await _client.GetAsync("/api/kitchen/orders"));
         Assert.Single(all, o => o.Id == firstOrder.Id);
     }
 

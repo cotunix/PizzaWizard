@@ -22,7 +22,7 @@ public static class KitchenEndpoints
                 query = query.Where(o => o.Status == wanted);
 
             var orders = await query.OrderBy(o => o.CreatedAtUtc).ToListAsync(ct);
-            return Results.Ok(orders.Select(o => o.ToResponse()).ToList());
+            return Results.Ok(orders.Select(o => o.ToKitchenResponse()).ToList());
         })
         .WithName("ListKitchenOrders");
 
@@ -35,7 +35,7 @@ public static class KitchenEndpoints
                     ["status"] = ["Status must be NotStarted, Started, ReadyForPickup, Delivered or Cancelled."],
                 }));
             }
-            return OrderEndpoints.ChangeStatusAsync(db, id, request.Status, ct);
+            return OrderEndpoints.ChangeStatusAsync(db, id, request.Status, ct, forKitchen: true);
         })
         .WithName("SetOrderStatus");
 

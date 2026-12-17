@@ -729,6 +729,7 @@ function renderOrder(message = "") {
     <p class="muted">${escapeHtml(STATUS_HINTS[o.status] ?? "")}</p>
     <pre class="description">${escapeHtml(o.description)}</pre>
     ${totalsTable(o.lineItems, o.promos, o.totals)}
+    ${o.promos.filter((p) => !p.applied && p.message).map((p) => `<p class="note">${escapeHtml(p.message)}</p>`).join("")}
     <div class="actions">
       <button type="button" class="secondary" data-action="refresh">Refresh status</button>
       ${modifiable ? `<button type="button" class="secondary" data-action="edit">Change order</button>` : ""}
