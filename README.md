@@ -36,7 +36,7 @@ The database file is `pizzawizard.db` in the repo root. Delete it to start fresh
 
 ## Order service API
 
-All money in responses is in dollars with two decimal places. Errors use RFC 7807 problem details; validation errors list a message per field, for example `"lineItems[0].quantity": ["Quantity must be between 1 and 100."]`. `PizzaWizard.http` has a runnable version of every request below.
+Every amount in a response is sent twice: in dollars with two decimal places for display (`total: 34.98`), and as whole cents for arithmetic (`totalCents: 3498`). Clients should only ever do math on the cents fields, because JavaScript numbers can't represent most decimal fractions exactly. Errors use RFC 7807 problem details; validation errors list a message per field, for example `"lineItems[0].quantity": ["Quantity must be between 1 and 100."]`. `PizzaWizard.http` has a runnable version of every request below.
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -73,15 +73,18 @@ Returns `201 Created` with the order:
   "lineItems": [
     { "sizeId": "large", "sizeName": "Large", "quantity": 2,
       "toppings": [{ "id": "bacon", "name": "Bacon" }, { "id": "pepperoni", "name": "Pepperoni" }],
-      "unitPrice": 14.28, "lineTotal": 28.56,
+      "unitPrice": 14.28, "lineTotal": 28.56, "unitPriceCents": 1428, "lineTotalCents": 2856,
       "description": "2 x Large pizza with Bacon, Pepperoni" },
     { "sizeId": "small", "sizeName": "Small", "quantity": 1, "toppings": [],
-      "unitPrice": 5.00, "lineTotal": 5.00,
+      "unitPrice": 5.00, "lineTotal": 5.00, "unitPriceCents": 500, "lineTotalCents": 500,
       "description": "1 x Small pizza with no toppings" }
   ],
-  "promos": [{ "code": "SAVE5", "applied": true, "discount": 5.00, "message": null }],
+  "promos": [{ "code": "SAVE5", "applied": true, "discount": 5.00, "discountCents": 500, "message": null }],
   "tip": { "type": "Percent", "value": 15 },
-  "totals": { "subtotal": 33.56, "discount": 5.00, "tax": 1.86, "tip": 4.56, "total": 34.98 },
+  "totals": {
+    "subtotal": 33.56, "discount": 5.00, "tax": 1.86, "tip": 4.56, "total": 34.98,
+    "subtotalCents": 3356, "discountCents": 500, "taxCents": 186, "tipCents": 456, "totalCents": 3498
+  },
   "description": "2 x Large pizza with Bacon, Pepperoni\n1 x Small pizza with no toppings",
   "createdAtUtc": "...", "updatedAtUtc": "...", "statusChangedAtUtc": "..."
 }
@@ -135,7 +138,9 @@ Each place the requirements left open, and what I decided.
 
 ### Money and where pricing lives
 
-**Representation.** Money is held as integer cents (`long`) everywhere it is stored or added. Percentages are `decimal`. The only conversion back to whole cents is `Money.PercentOf`, which rounds to the nearest cent with halves rounded up. Converting to dollars happens only at the API boundary, for display. There is no floating-point arithmetic on money anywhere, in the service or the UI.
+**Representation.** Money is held as integer cents (`long`) everywhere it is stored or added. Percentages are `decimal`. The only conversion back to whole cents is `Money.PercentOf`, which rounds to the nearest cent with halves rounded up. Converting to dollars happens only at the API boundary, and the API sends every amount in both forms: dollars for display and integer cents for arithmetic. The web UI reads only the cents fields and divides by 100 only to format them for display. So there is no floating-point arithmetic on money anywhere, in the service or the UI, and a future client that does add things up (for example, summing line items) gets exact results.
+
+**Why integer cents rather than `decimal` in the database:** C#'s `decimal` is exact, but SQLite has no decimal type. EF Core stores `decimal` as TEXT there, so SQL can't compare, sort or sum amounts correctly. Integer cents are native to SQLite and exact. They also make "whole cents" impossible to break: a `long` can't hold a fraction of a cent, so every percentage has to go through the one rounding function before it can be stored. On a database with a real decimal type, `decimal(10,2)` would have been an equally reasonable choice.
 
 **Calculation.** A single function, `OrderPricer.Calculate`, validates the order and prices it, in this order:
 1. Each pizza: base price plus each topping's percentage, then multiplied by quantity.
@@ -228,6 +233,7 @@ Run with `dotnet test PizzaWizard.slnx`.
 - **The status transition table:** every pair of statuses is checked, not just the allowed moves.
 - **The order service over HTTP (`OrderApiTests`), against a real SQLite file:**
   - the quoted total equals the charged total
+  - the cents fields match the dollar fields and add up exactly
   - retried, simultaneous and reused-key submits
   - updates and cancels are refused once an order has started
   - cancelling twice is safe

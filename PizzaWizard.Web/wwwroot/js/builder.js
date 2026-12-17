@@ -1,6 +1,6 @@
 import * as api from "./api.js";
 
-const { formatMoney, escapeHtml, STATUS_LABELS } = api;
+const { formatCents, escapeHtml, STATUS_LABELS } = api;
 const $ = (selector) => document.querySelector(selector);
 
 const QUOTE_DELAY_MS = 250;
@@ -452,7 +452,7 @@ function renderLines() {
 
 function lineHtml(line, index) {
   const sizes = state.menu.sizes.map((s) =>
-    `<option value="${escapeHtml(s.id)}"${s.id === line.sizeId ? " selected" : ""}>${escapeHtml(s.name)} (${formatMoney(s.basePrice)})</option>`).join("");
+    `<option value="${escapeHtml(s.id)}"${s.id === line.sizeId ? " selected" : ""}>${escapeHtml(s.name)} (${formatCents(s.basePriceCents)})</option>`).join("");
 
   const categories = state.menu.toppingCategories.map((c) => `
     <fieldset class="topping-group">
@@ -506,7 +506,7 @@ function renderSummary() {
   document.querySelectorAll(".line").forEach((card, i) => {
     const priced = q?.lineItems[i];
     card.querySelector(".line-price").textContent = priced
-      ? `${priced.quantity} × ${formatMoney(priced.unitPrice)} = ${formatMoney(priced.lineTotal)}`
+      ? `${priced.quantity} × ${formatCents(priced.unitPriceCents)} = ${formatCents(priced.lineTotalCents)}`
       : "";
     const messages = Object.entries(state.errors ?? {})
       .filter(([key]) => key.startsWith(`lineItems[${i}]`))
@@ -545,24 +545,24 @@ function renderSummary() {
   const submitBtn = $("#submit-btn");
   submitBtn.disabled = !canSubmit();
   const label = state.editingOrderId ? "Save changes" : "Place order";
-  submitBtn.textContent = q && !state.quoting ? `${label} · ${formatMoney(q.totals.total)}` : label;
+  submitBtn.textContent = q && !state.quoting ? `${label} · ${formatCents(q.totals.totalCents)}` : label;
   $("#discard-btn").hidden = !state.editingOrderId;
 }
 
 function totalsTable(lineItems, promos, totals) {
-  const row = (label, amount, cls = "") =>
-    `<tr class="${cls}"><th scope="row">${escapeHtml(label)}</th><td>${formatMoney(amount)}</td></tr>`;
+  const row = (label, cents, cls = "") =>
+    `<tr class="${cls}"><th scope="row">${escapeHtml(label)}</th><td>${formatCents(cents)}</td></tr>`;
   const applied = promos.filter((p) => p.applied).map((p) => p.code).join(", ");
 
   return `<table class="totals">
     ${lineItems.map((l) => row(
       `${l.quantity} × ${l.sizeName}${l.toppings.length ? ` (${l.toppings.map((t) => t.name).join(", ")})` : ""}`,
-      l.lineTotal, "item")).join("")}
-    ${row("Subtotal", totals.subtotal, "subtotal")}
-    ${totals.discount > 0 ? row(`Discount (${applied})`, -totals.discount, "discount") : ""}
-    ${row("Tax", totals.tax)}
-    ${row("Tip", totals.tip)}
-    ${row("Total", totals.total, "total")}
+      l.lineTotalCents, "item")).join("")}
+    ${row("Subtotal", totals.subtotalCents, "subtotal")}
+    ${totals.discountCents > 0 ? row(`Discount (${applied})`, -totals.discountCents, "discount") : ""}
+    ${row("Tax", totals.taxCents)}
+    ${row("Tip", totals.tipCents)}
+    ${row("Total", totals.totalCents, "total")}
   </table>`;
 }
 

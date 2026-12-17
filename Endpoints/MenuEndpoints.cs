@@ -22,7 +22,7 @@ public static class MenuEndpoints
                 .ToListAsync(ct);
 
             return Results.Ok(new MenuResponse(
-                sizes.Select(s => new SizeResponse(s.Id, s.Name, Money.ToDollars(s.BasePriceCents))).ToList(),
+                sizes.Select(s => new SizeResponse(s.Id, s.Name, Money.ToDollars(s.BasePriceCents), s.BasePriceCents)).ToList(),
                 categories.Select(c => new ToppingCategoryResponse(
                     c.Id,
                     c.Name,

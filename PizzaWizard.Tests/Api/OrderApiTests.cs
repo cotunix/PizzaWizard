@@ -67,7 +67,36 @@ public class OrderApiTests(PizzaWizardApiFactory factory) : IClassFixture<PizzaW
 
         Assert.Equal(quote.Totals, order.Totals);
         Assert.Equal(34.98m, order.Totals.Total);
+        Assert.Equal(3498, order.Totals.TotalCents);
         Assert.Equal(order.Totals, (await Get(order.Id)).Totals);
+    }
+
+    [Fact]
+    public async Task Cents_fields_match_the_dollar_fields_and_add_up_exactly()
+    {
+        var order = await CreateOrder();
+        var t = order.Totals;
+
+        Assert.Equal(t.Subtotal * 100, t.SubtotalCents);
+        Assert.Equal(t.Discount * 100, t.DiscountCents);
+        Assert.Equal(t.Tax * 100, t.TaxCents);
+        Assert.Equal(t.Tip * 100, t.TipCents);
+        Assert.Equal(t.Total * 100, t.TotalCents);
+        Assert.Equal(t.SubtotalCents - t.DiscountCents + t.TaxCents + t.TipCents, t.TotalCents);
+
+        Assert.Equal(order.LineItems.Sum(l => l.LineTotalCents), t.SubtotalCents);
+        Assert.All(order.LineItems, l => Assert.Equal(l.UnitPriceCents * l.Quantity, l.LineTotalCents));
+        Assert.Equal(order.Promos.Sum(p => p.DiscountCents), t.DiscountCents);
+    }
+
+    [Fact]
+    public async Task Menu_sends_base_prices_in_cents()
+    {
+        var menu = await Read<MenuResponse>(await _client.GetAsync("/api/menu"));
+
+        Assert.Equal(
+            new[] { ("small", 500L), ("medium", 700L), ("large", 1200L) },
+            menu.Sizes.Select(s => (s.Id, s.BasePriceCents)).ToArray());
     }
 
     [Fact]

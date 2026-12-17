@@ -1,6 +1,6 @@
 import * as api from "./api.js";
 
-const { escapeHtml, formatMoney, parseUtc, STATUS_LABELS } = api;
+const { escapeHtml, formatCents, parseUtc, STATUS_LABELS } = api;
 const $ = (selector) => document.querySelector(selector);
 
 const NEXT_STEP = {
@@ -63,7 +63,7 @@ function render() {
             <td>${escapeHtml(parseUtc(o.createdAtUtc).toLocaleTimeString())}</td>
             <td><code title="${escapeHtml(o.id)}">${escapeHtml(o.id.slice(0, 8))}</code></td>
             <td class="pre">${escapeHtml(o.description)}</td>
-            <td>${formatMoney(o.totals.total)}</td>
+            <td>${formatCents(o.totals.totalCents)}</td>
             <td><span class="status status-${escapeHtml(o.status)}">${escapeHtml(STATUS_LABELS[o.status] ?? o.status)}</span></td>
             <td>${next ? `<button type="button" class="secondary" data-id="${escapeHtml(o.id)}" data-next="${next.status}">${next.label}</button>` : ""}</td>
           </tr>`;

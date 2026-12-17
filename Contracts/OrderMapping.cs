@@ -21,18 +21,16 @@ public static class OrderMapping
             l.Toppings.Select(t => new ToppingResponse(t.Id, t.Name)).ToList(),
             Money.ToDollars(l.UnitPriceCents),
             Money.ToDollars(l.LineTotalCents),
+            l.UnitPriceCents,
+            l.LineTotalCents,
             DescribeLine(l.Quantity, l.SizeName, l.Toppings.Select(t => t.Name)))).ToList();
 
         return new QuoteResponse(
             lines,
-            q.Promos.Select(p => new PromoResponse(p.Code, p.Applied, Money.ToDollars(p.DiscountCents), p.Message)).ToList(),
+            q.Promos.Select(p => new PromoResponse(
+                p.Code, p.Applied, Money.ToDollars(p.DiscountCents), p.DiscountCents, p.Message)).ToList(),
             new TipRequest(q.TipType, q.TipValue),
-            new MoneyBreakdown(
-                Money.ToDollars(q.SubtotalCents),
-                Money.ToDollars(q.DiscountCents),
-                Money.ToDollars(q.TaxCents),
-                Money.ToDollars(q.TipCents),
-                Money.ToDollars(q.TotalCents)),
+            MoneyBreakdown.FromCents(q.SubtotalCents, q.DiscountCents, q.TaxCents, q.TipCents, q.TotalCents),
             string.Join("\n", lines.Select(l => l.Description)));
     }
 
@@ -53,6 +51,8 @@ public static class OrderMapping
                 toppings,
                 Money.ToDollars(l.UnitPriceCents),
                 Money.ToDollars(l.LineTotalCents),
+                l.UnitPriceCents,
+                l.LineTotalCents,
                 DescribeLine(l.Quantity, l.Size.Name, toppings.Select(t => t.Name)));
         }).ToList();
 
@@ -62,15 +62,11 @@ public static class OrderMapping
             o.Version,
             lines,
             o.PromoCodes.OrderBy(p => p.Code, StringComparer.Ordinal)
-                .Select(p => new PromoResponse(p.Code, p.DiscountCents > 0, Money.ToDollars(p.DiscountCents), null))
+                .Select(p => new PromoResponse(
+                    p.Code, p.DiscountCents > 0, Money.ToDollars(p.DiscountCents), p.DiscountCents, null))
                 .ToList(),
             new TipRequest(o.TipType, o.TipValue),
-            new MoneyBreakdown(
-                Money.ToDollars(o.SubtotalCents),
-                Money.ToDollars(o.DiscountCents),
-                Money.ToDollars(o.TaxCents),
-                Money.ToDollars(o.TipCents),
-                Money.ToDollars(o.TotalCents)),
+            MoneyBreakdown.FromCents(o.SubtotalCents, o.DiscountCents, o.TaxCents, o.TipCents, o.TotalCents),
             string.Join("\n", lines.Select(l => l.Description)),
             o.CreatedAtUtc,
             o.UpdatedAtUtc,

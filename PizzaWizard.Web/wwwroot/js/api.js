@@ -1,5 +1,5 @@
-// Client for the PizzaWizard order service. All prices come from the service; this file never
-// calculates money.
+// Client for the PizzaWizard order service. All prices come from the service. The UI reads only
+// the *Cents fields (whole numbers, exact in JavaScript) and divides by 100 just to display them.
 import { API_BASE_URL } from "/config.js";
 
 const TIMEOUT_MS = 8000;
@@ -13,7 +13,9 @@ export const STATUS_LABELS = {
 };
 
 const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-export const formatMoney = (value) => currency.format(value);
+
+/** Display-only: integer cents to "$12.34". Do any arithmetic on the cents, never on the result. */
+export const formatCents = (cents) => currency.format(cents / 100);
 
 export function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) =>
