@@ -1,0 +1,8 @@
+@PizzaWizard_HostAddress = http://localhost:5135
+
+GET {{PizzaWizard_HostAddress}}/openapi/v1.json
+Accept: application/json
+
+###
+
+

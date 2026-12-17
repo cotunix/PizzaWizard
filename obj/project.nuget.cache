@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "dgSpecHash": "8A3VvZTSRk8=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\kylec\\OneDrive\\Documents\\Projects\\PizzaWizard\\PizzaWizard.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\kylec\\.nuget\\packages\\microsoft.aspnetcore.openapi\\11.0.1\\microsoft.aspnetcore.openapi.11.0.1.nupkg.sha512",
+    "C:\\Users\\kylec\\.nuget\\packages\\microsoft.openapi\\3.11.0\\microsoft.openapi.3.11.0.nupkg.sha512"
+  ],
+  "logs": []
+}
