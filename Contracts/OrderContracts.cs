@@ -9,8 +9,16 @@ public record LineItemRequest(string SizeId, int Quantity, List<string>? Topping
 
 public record TipRequest(TipType Type, decimal Value);
 
-/// <summary>The whole order. Used for quote, create and update (update replaces the order).</summary>
-public record OrderRequest(List<LineItemRequest>? LineItems, TipRequest? Tip, List<string>? PromoCodes);
+/// <summary>
+/// The whole order. Used for quote, create and update (update replaces the order).
+/// <paramref name="ExpectedTotalCents"/> is the total the customer saw. When it's sent, create and
+/// update refuse with 409 "price-changed" (and save nothing) if the server's total is different.
+/// </summary>
+public record OrderRequest(
+    List<LineItemRequest>? LineItems,
+    TipRequest? Tip,
+    List<string>? PromoCodes,
+    long? ExpectedTotalCents = null);
 
 public record UpdateStatusRequest(OrderStatus Status);
 
@@ -87,4 +95,25 @@ public record ToppingCategoryResponse(
     decimal PricePercentOfBase,
     IReadOnlyList<ToppingResponse> Toppings);
 
-public record MenuResponse(IReadOnlyList<SizeResponse> Sizes, IReadOnlyList<ToppingCategoryResponse> ToppingCategories);
+public record PricingLimitsResponse(int MaxLineItems, int MaxQuantityPerLine, long MaxTipAmountCents, decimal MaxTipPercent);
+
+/// <summary>
+/// Everything a client needs to price an order itself, except promo codes (looked up one at a time
+/// so the list of codes isn't published). <see cref="PricingVersion"/> changes whenever any price,
+/// promo rule, tax rate or limit changes.
+/// </summary>
+public record MenuResponse(
+    IReadOnlyList<SizeResponse> Sizes,
+    IReadOnlyList<ToppingCategoryResponse> ToppingCategories,
+    decimal TaxPercent,
+    PricingLimitsResponse Limits,
+    string PricingVersion);
+
+public record PromoRuleResponse(
+    string Code,
+    string Description,
+    PizzaWizard.Models.Promotions.PromoDiscountType DiscountType,
+    decimal? DiscountPercent,
+    long? DiscountAmountCents,
+    long? MinimumSubtotalExclusiveCents,
+    string? ExclusivityGroup);

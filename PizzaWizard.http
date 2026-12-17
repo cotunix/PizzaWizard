@@ -1,8 +1,11 @@
 @host = http://localhost:5135
 
-### Menu
+### Price list (send the ETag back as If-None-Match to get a 304)
 GET {{host}}/api/menu
 Accept: application/json
+
+### One promo code's rule (404 for unknown codes)
+GET {{host}}/api/promo-codes/SAVE5
 
 ### Quote a draft order (nothing saved) - use for the running total
 POST {{host}}/api/orders/quote
@@ -30,6 +33,18 @@ Idempotency-Key: 6f1c0a3e-2b7d-4c55-9a41-0d2e8f7b1c10
   ],
   "tip": { "type": "Percent", "value": 15 },
   "promoCodes": ["SAVE5"]
+}
+
+### Submit with a stale expected total: refused with 409 price-changed, nothing saved
+POST {{host}}/api/orders
+Content-Type: application/json
+Idempotency-Key: 0b9e2d61-6a0c-4f0e-8d0c-5b1e4b2a7c33
+
+{
+  "lineItems": [ { "sizeId": "large", "quantity": 1, "toppingIds": [] } ],
+  "tip": { "type": "Amount", "value": 0 },
+  "promoCodes": [],
+  "expectedTotalCents": 1000
 }
 
 ### Get the order / its status

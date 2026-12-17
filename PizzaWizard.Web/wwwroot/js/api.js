@@ -1,6 +1,7 @@
-// Client for the PizzaWizard order service. All prices come from the service. The UI reads only
-// the *Cents fields (whole numbers, exact in JavaScript) and divides by 100 just to display them.
+// Client for the PizzaWizard order service. Money is always whole cents (the *Cents fields);
+// dollars are only produced for display, by formatCents.
 import { API_BASE_URL } from "/config.js";
+export { formatCents } from "./pricing.js";
 
 const TIMEOUT_MS = 8000;
 
@@ -12,10 +13,8 @@ export const STATUS_LABELS = {
   Cancelled: "Cancelled",
 };
 
-const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-
-/** Display-only: integer cents to "$12.34". Do any arithmetic on the cents, never on the result. */
-export const formatCents = (cents) => currency.format(cents / 100);
+/** Problem type the service returns when an order's total isn't what the customer was shown. */
+export const PRICE_CHANGED = "/problems/price-changed";
 
 export function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) =>
@@ -28,16 +27,17 @@ export function parseUtc(value) {
 }
 
 export class ApiError extends Error {
-  constructor(message, { status = 0, errors = null, retryable = false } = {}) {
+  constructor(message, { status = 0, errors = null, retryable = false, data = null } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;       // 0 = no response (network error or timeout)
     this.errors = errors;       // validation errors: { "lineItems[0].quantity": ["..."] }
     this.retryable = retryable; // safe to try the same request again
+    this.data = data;           // the full problem response, e.g. { type, detail, quote }
   }
 }
 
-async function request(method, path, { body, headers = {} } = {}) {
+async function request(method, path, { body, headers = {}, cache = "default" } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   let response;
@@ -47,6 +47,7 @@ async function request(method, path, { body, headers = {} } = {}) {
       headers: body === undefined ? headers : { "Content-Type": "application/json", ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
+      cache,
     });
   } catch (err) {
     const timedOut = err?.name === "AbortError";
@@ -70,6 +71,7 @@ async function request(method, path, { body, headers = {} } = {}) {
         status: response.status,
         errors: data?.errors ?? null,
         retryable: response.status >= 500 || response.status === 408 || response.status === 429,
+        data,
       });
   }
   return { status: response.status, data };
@@ -92,9 +94,15 @@ export async function withRetry(operation, { attempts = 4, onRetry } = {}) {
   }
 }
 
-export const getMenu = () => request("GET", "/api/menu");
+/**
+ * The price list. The service sends an ETag, so the browser's cache rechecks it cheaply:
+ * an unchanged price list comes back as a small 304. revalidate forces that check.
+ */
+export const getMenu = ({ revalidate = false } = {}) =>
+  request("GET", "/api/menu", { cache: revalidate ? "no-cache" : "default" });
 
-export const quote = (order) => request("POST", "/api/orders/quote", { body: order });
+/** One promo code's rule, looked up when the customer applies it (404 if there's no such code). */
+export const getPromoCode = (code) => request("GET", `/api/promo-codes/${encodeURIComponent(code)}`);
 
 export const submitOrder = (order, idempotencyKey, onRetry) =>
   withRetry(() => request("POST", "/api/orders", { body: order, headers: { "Idempotency-Key": idempotencyKey } }), { onRetry });

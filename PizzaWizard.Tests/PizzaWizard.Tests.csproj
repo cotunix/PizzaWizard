@@ -22,6 +22,11 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <!-- Shared pricing cases, also used by the browser pricer's tests (PizzaWizard.Web/tests). -->
+  <ItemGroup>
+    <None Update="TestData\pricing-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\PizzaWizard.csproj" />
   </ItemGroup>

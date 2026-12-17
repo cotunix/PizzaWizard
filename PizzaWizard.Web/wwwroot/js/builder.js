@@ -1,24 +1,31 @@
 import * as api from "./api.js";
+import { buildCatalog, priceOrder } from "./pricing.js";
+
+// Prices are loaded once (GET /api/menu) and the order is priced here in the browser as the
+// customer edits it: no network calls per change. The server prices the order again at submit
+// and refuses if its total differs from the one shown (409 "price-changed"); the page then
+// reloads prices, re-prices everything and tells the customer the new total.
 
 const { formatCents, escapeHtml, STATUS_LABELS } = api;
 const $ = (selector) => document.querySelector(selector);
 
-const QUOTE_DELAY_MS = 250;
 const POLL_MS = 5000;
+const PRICE_CHECK_AFTER_MS = 5 * 60 * 1000; // re-check prices when the tab comes back after this long
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TERMINAL = new Set(["Delivered", "Cancelled"]);
 const TIP_DEFAULTS = { Amount: "0.00", Percent: "0" };
 
 const state = {
-  menu: null,
+  menu: null,             // the price list from GET /api/menu
+  catalog: null,          // the price list indexed for pricing.js
+  promoRules: new Map(),  // code -> rule, looked up when the customer applies a code
+  pricesCheckedAt: 0,
   lines: [],              // { key, sizeId, quantity (as typed), toppingIds: Set }
   tipType: "Amount",
   tipValues: { ...TIP_DEFAULTS }, // what the customer typed for each mode, so switching back keeps it
   promoCodes: [],
-  quote: null,            // last quote from the service: the only source of prices shown
+  quote: null,            // the order priced locally from the price list
   errors: null,           // validation errors keyed like the service's: "lineItems[0].quantity"
-  quoteFailure: null,     // network/service problem getting a quote
-  quoting: false,
   showDescription: false,
   busy: false,
   editingOrderId: null,
@@ -26,8 +33,6 @@ const state = {
 };
 
 let nextLineKey = 1;
-let quoteTimer = null;
-let quoteSeq = 0;
 let pollTimer = null;
 
 const storage = {
@@ -50,7 +55,7 @@ async function init() {
   wireEvents();
   try {
     const { data } = await api.withRetry(() => api.getMenu());
-    state.menu = data;
+    applyMenu(data);
   } catch (err) {
     $("#menu-error").textContent = `Couldn't load the menu. ${err.message} Reload the page to try again.`;
     return;
@@ -104,8 +109,15 @@ function wireEvents() {
     orderChanged();
   });
 
-  $("#totals").addEventListener("click", (e) => {
-    if (e.target.closest("[data-action='retry-quote']")) runQuote();
+  // Coming back to a tab that's been open a while: check for new prices (a 304 if unchanged).
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.menu && Date.now() - state.pricesCheckedAt > PRICE_CHECK_AFTER_MS) {
+      reloadPrices().then(({ before, after }) => {
+        if (before !== null && after !== null && before !== after) {
+          setPriceNotice(`Prices were updated while you were away. Your total is now ${formatCents(after)} (it was ${formatCents(before)}).`);
+        }
+      }).catch(() => { /* keep the current prices; the server still checks at submit */ });
+    }
   });
 
   $("#describe-btn").addEventListener("click", () => {
@@ -147,25 +159,31 @@ function resetBuilder() {
   state.editingOrderId = null;
   $("#promo-input").value = "";
   $("#promo-message").textContent = "";
+  recompute();
   renderAll();
-  runQuote();
 }
 
-function loadIntoBuilder(order) {
+async function loadIntoBuilder(order) {
+  // The order's promo codes need their rules for local pricing.
+  const codes = order.promos.map((p) => p.code);
+  const dropped = await loadPromoRules(codes);
+
   state.lines = order.lineItems.map((l) => newLine(l.sizeId, l.quantity, l.toppings.map((t) => t.id)));
   state.tipType = order.tip.type;
   state.tipValues = { ...TIP_DEFAULTS };
   state.tipValues[order.tip.type] = order.tip.type === "Amount"
     ? Number(order.tip.value).toFixed(2)
     : String(order.tip.value);
-  state.promoCodes = order.promos.map((p) => p.code);
+  state.promoCodes = codes.filter((c) => !dropped.includes(c));
   state.editingOrderId = order.id;
-  $("#promo-message").textContent = "";
+  $("#promo-message").textContent = dropped.length ? `${dropped.join(", ")} is no longer available and was removed.` : "";
+  sanitizeLines();
+  recompute();
   renderAll();
-  runQuote();
   $(".builder").scrollIntoView({ behavior: "smooth" });
 }
 
+/** The order as typed. The tip stays a string here so local pricing is exact. */
 function buildRequest() {
   return {
     lineItems: state.lines.map((l) => ({
@@ -173,12 +191,22 @@ function buildRequest() {
       quantity: Number(l.quantity),
       toppingIds: [...l.toppingIds],
     })),
-    tip: { type: state.tipType, value: Number(currentTipValue()) },
+    tip: { type: state.tipType, value: currentTipValue().trim() },
     promoCodes: [...state.promoCodes],
   };
 }
 
-/** Catches input that can't even be sent as a number. Everything else is validated by the service. */
+/** What's sent to the service: the order plus the total the customer was shown. */
+function buildServerRequest() {
+  const request = buildRequest();
+  return {
+    ...request,
+    tip: { ...request.tip, value: Number(request.tip.value) },
+    expectedTotalCents: state.quote.totals.totalCents,
+  };
+}
+
+/** Catches input that isn't a number at all. Everything else is checked by pricing.js (and the server). */
 function validateLocally() {
   const errors = {};
   const add = (key, message) => (errors[key] ??= []).push(message);
@@ -218,46 +246,85 @@ function onLineInput(e) {
   orderChanged();
 }
 
-// ---------------------------------------------------------------- running total
+// ---------------------------------------------------------------- prices and running total
 
-/** Every change re-prices the order through the service, so the total shown is the total charged. */
-function orderChanged() {
-  state.quoting = true;
-  renderSummary();
-  clearTimeout(quoteTimer);
-  quoteTimer = setTimeout(runQuote, QUOTE_DELAY_MS);
+function applyMenu(menu) {
+  state.menu = menu;
+  state.catalog = buildCatalog(menu);
+  state.pricesCheckedAt = Date.now();
 }
 
-async function runQuote() {
-  clearTimeout(quoteTimer);
-  const seq = ++quoteSeq;
-
+/** Re-prices the order locally. Runs on every change; no network. */
+function recompute() {
+  if (!state.catalog) return;
   const localErrors = validateLocally();
   if (localErrors) {
-    Object.assign(state, { quote: null, errors: localErrors, quoteFailure: null, quoting: false });
-    renderSummary();
+    state.quote = null;
+    state.errors = localErrors;
     return;
   }
+  const result = priceOrder(buildRequest(), state.catalog, state.promoRules);
+  state.quote = result.quote ?? null;
+  state.errors = result.errors ?? null;
+}
 
-  state.quoting = true;
+function orderChanged() {
+  recompute();
   renderSummary();
-  try {
-    const { data } = await api.quote(buildRequest());
-    if (seq !== quoteSeq) return; // a newer change is already being priced
-    Object.assign(state, { quote: data, errors: null, quoteFailure: null });
-  } catch (err) {
-    if (seq !== quoteSeq) return;
-    state.quote = null;
-    if (err.status === 400 && err.errors) {
-      state.errors = err.errors;
-      state.quoteFailure = null;
-    } else {
-      state.errors = null;
-      state.quoteFailure = err.message;
+}
+
+/**
+ * Loads the current price list and the rules for the applied promo codes, then re-prices and
+ * redraws everything (size labels, topping percentages, line prices, totals).
+ * Returns the total before and after so the caller can tell the customer what changed.
+ */
+async function reloadPrices() {
+  const before = state.quote?.totals.totalCents ?? null;
+  const { data } = await api.getMenu({ revalidate: true });
+  applyMenu(data);
+
+  state.promoRules = new Map();
+  const dropped = await loadPromoRules(state.promoCodes);
+  state.promoCodes = state.promoCodes.filter((c) => !dropped.includes(c));
+  const removedItems = sanitizeLines();
+
+  recompute();
+  renderAll();
+  return { before, after: state.quote?.totals.totalCents ?? null, dropped, removedItems };
+}
+
+/** Fetches rules for codes not already loaded. Returns the codes that no longer exist. */
+async function loadPromoRules(codes) {
+  const dropped = [];
+  for (const code of codes) {
+    if (state.promoRules.has(code)) continue;
+    try {
+      const { data } = await api.getPromoCode(code);
+      state.promoRules.set(code, data);
+    } catch (err) {
+      if (err.status === 404) dropped.push(code);
+      else throw err;
     }
   }
-  state.quoting = false;
-  renderSummary();
+  return dropped;
+}
+
+/** After a price list change, drop sizes or toppings that are no longer on the menu. */
+function sanitizeLines() {
+  let removed = false;
+  for (const line of state.lines) {
+    if (!state.catalog.sizes.has(line.sizeId)) {
+      line.sizeId = state.menu.sizes[0]?.id ?? "";
+      removed = true;
+    }
+    for (const id of [...line.toppingIds]) {
+      if (!state.catalog.toppings.has(id)) {
+        line.toppingIds.delete(id);
+        removed = true;
+      }
+    }
+  }
+  return removed;
 }
 
 async function addPromo(raw) {
@@ -273,32 +340,51 @@ async function addPromo(raw) {
     return;
   }
 
-  state.promoCodes.push(code);
-  renderPromos();
-  await runQuote();
+  // One lookup per code the customer applies; then it's priced locally like everything else.
+  try {
+    const dropped = await loadPromoRules([code]);
+    if (dropped.length) {
+      message.textContent = `'${raw.trim()}' is not a valid promo code.`;
+      return;
+    }
+  } catch (err) {
+    message.textContent = `Couldn't check that code. ${err.message}`;
+    return;
+  }
 
-  // If the service rejects the code (unknown, or can't be combined), take it back off and say why.
+  state.promoCodes.push(code);
+  recompute();
+
+  // A code that can't be combined with one already applied comes back off, with the reason.
   const problems = state.errors?.promoCodes;
   if (problems?.length) {
     state.promoCodes = state.promoCodes.filter((c) => c !== code);
-    renderPromos();
-    await runQuote();
+    recompute();
     message.textContent = problems.join(" ");
   } else {
     $("#promo-input").value = "";
   }
+  renderPromos();
+  renderSummary();
+}
+
+function setPriceNotice(text) {
+  const el = $("#price-notice");
+  el.textContent = text;
+  el.hidden = !text;
 }
 
 // ---------------------------------------------------------------- submit / update
 
 async function submit() {
   if (!canSubmit()) return;
-  const request = buildRequest();
+  const request = buildServerRequest();
   const onRetry = (attempt, attempts) =>
     setSubmitStatus(`Connection problem. Trying again (attempt ${attempt} of ${attempts})…`);
 
   state.busy = true;
   renderSummary();
+  setPriceNotice("");
   setSubmitStatus(state.editingOrderId ? "Saving your changes…" : "Placing your order…");
 
   try {
@@ -324,7 +410,9 @@ async function submit() {
     }
     resetBuilder();
   } catch (err) {
-    if (err.status === 400 && err.errors) {
+    if (err.status === 409 && err.data?.type === api.PRICE_CHANGED) {
+      await handlePriceChanged(err.data, request.expectedTotalCents);
+    } else if (err.status === 400 && err.errors) {
       state.errors = err.errors;
       state.quote = null;
       setSubmitStatus("Please fix the problems highlighted in your order.", true);
@@ -342,8 +430,35 @@ async function submit() {
   }
 }
 
+/**
+ * The server priced the order differently from what the customer saw (prices changed since the
+ * page loaded). Nothing was saved. Reload prices, redraw, and ask the customer to review.
+ */
+async function handlePriceChanged(problem, shownTotal) {
+  setSubmitStatus("");
+  const serverTotal = problem.quote?.totals?.totalCents;
+  try {
+    const { after, dropped, removedItems } = await reloadPrices();
+    const notes = [];
+    if (dropped.length) notes.push(`${dropped.join(", ")} is no longer available and was removed.`);
+    if (removedItems) notes.push("Some items are no longer on the menu and were removed.");
+
+    if (after !== null && after === serverTotal) {
+      setPriceNotice(
+        `Prices have changed since you opened this page. Your new total is ${formatCents(after)} ` +
+        `(it was ${formatCents(shownTotal)}). ${notes.join(" ")} Please review your order and press the button again.`);
+    } else {
+      setPriceNotice(
+        `Prices have changed since you opened this page. ${notes.join(" ")} ` +
+        "Please review your order and press the button again.");
+    }
+  } catch (reloadErr) {
+    setPriceNotice(`Prices have changed, and the new prices couldn't be loaded (${reloadErr.message}). Please reload the page.`);
+  }
+}
+
 function canSubmit() {
-  return Boolean(state.quote) && !state.quoting && !state.busy && !state.errors;
+  return Boolean(state.quote) && !state.busy && !state.errors;
 }
 
 function setSubmitStatus(text, isError = false) {
@@ -406,7 +521,11 @@ async function onOrderViewClick(e) {
   if (action === "refresh") {
     refreshOrder();
   } else if (action === "edit") {
-    loadIntoBuilder(order);
+    try {
+      await loadIntoBuilder(order);
+    } catch (err) {
+      setOrderMessage(`Couldn't load this order for editing: ${err.message}`, true);
+    }
   } else if (action === "cancel") {
     if (!window.confirm("Cancel this order? This can't be undone.")) return;
     setOrderMessage("Cancelling…");
@@ -525,16 +644,12 @@ function renderSummary() {
 
   // Totals
   const totals = $("#totals");
-  totals.classList.toggle("updating", state.quoting);
   if (q) {
     totals.innerHTML = totalsTable(q.lineItems, q.promos, q.totals);
   } else if (state.errors) {
     totals.innerHTML = `<p class="muted">Fix the problems highlighted in your order to see the total.</p>`;
-  } else if (state.quoteFailure) {
-    totals.innerHTML = `<p class="error">${escapeHtml(state.quoteFailure)}</p>
-      <button type="button" class="link" data-action="retry-quote">Try again</button>`;
   } else {
-    totals.innerHTML = `<p class="muted">Calculating…</p>`;
+    totals.innerHTML = `<p class="muted">Loading prices…</p>`;
   }
 
   // Description, on request
@@ -548,7 +663,7 @@ function renderSummary() {
   const submitBtn = $("#submit-btn");
   submitBtn.disabled = !canSubmit();
   const label = state.editingOrderId ? "Save changes" : "Place order";
-  submitBtn.textContent = q && !state.quoting ? `${label} · ${formatCents(q.totals.totalCents)}` : label;
+  submitBtn.textContent = q ? `${label} · ${formatCents(q.totals.totalCents)}` : label;
   $("#discard-btn").hidden = !state.editingOrderId;
 }
 

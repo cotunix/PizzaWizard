@@ -109,6 +109,91 @@ public class OrderApiTests(PizzaWizardApiFactory factory) : IClassFixture<PizzaW
             (await Get(order.Id)).Description);
     }
 
+    // ---- Price list and submit-time price check ----
+
+    [Fact]
+    public async Task Menu_includes_everything_needed_to_price_an_order_and_supports_etags()
+    {
+        var first = await _client.GetAsync("/api/menu");
+        var menu = await Read<MenuResponse>(first);
+
+        Assert.Equal(6.5m, menu.TaxPercent);
+        Assert.Equal(100, menu.Limits.MaxQuantityPerLine);
+        Assert.Equal(100_000, menu.Limits.MaxTipAmountCents);
+        Assert.False(string.IsNullOrEmpty(menu.PricingVersion));
+        Assert.Equal(new[] { 8m, 11m }, menu.ToppingCategories.Select(c => c.PricePercentOfBase).ToArray());
+
+        var etag = first.Headers.ETag;
+        Assert.NotNull(etag);
+        using var recheck = new HttpRequestMessage(HttpMethod.Get, "/api/menu");
+        recheck.Headers.IfNoneMatch.Add(etag!);
+        var notModified = await _client.SendAsync(recheck);
+        Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
+    }
+
+    [Fact]
+    public async Task Promo_code_rules_are_looked_up_one_at_a_time()
+    {
+        var found = await _client.GetAsync("/api/promo-codes/save5");
+        var missing = await _client.GetAsync("/api/promo-codes/NOPE");
+
+        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+        var rule = await Read<PromoRuleResponse>(found);
+        Assert.Equal("SAVE5", rule.Code);
+        Assert.Equal(500, rule.DiscountAmountCents);
+        Assert.Equal(2000, rule.MinimumSubtotalExclusiveCents);
+        Assert.Equal("order-discount", rule.ExclusivityGroup);
+
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Contains("'NOPE' is not a valid promo code.", await missing.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Submit_with_the_correct_expected_total_is_accepted()
+    {
+        var response = await PostOrder(SampleOrder() with { ExpectedTotalCents = 3498 }, Guid.NewGuid().ToString());
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(3498, (await Read<OrderResponse>(response)).Totals.TotalCents);
+    }
+
+    [Fact]
+    public async Task Submit_with_a_stale_total_is_refused_saves_nothing_and_returns_the_correct_quote()
+    {
+        var key = Guid.NewGuid().ToString();
+
+        var stale = await PostOrder(SampleOrder() with { ExpectedTotalCents = 3000 }, key);
+
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using (var problem = JsonDocument.Parse(await stale.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("/problems/price-changed", problem.RootElement.GetProperty("type").GetString());
+            Assert.Equal(3000, problem.RootElement.GetProperty("expectedTotalCents").GetInt64());
+            Assert.Equal(3498, problem.RootElement.GetProperty("quote").GetProperty("totals").GetProperty("totalCents").GetInt64());
+        }
+
+        // Nothing was created under that key: submitting again with the right total creates the order now.
+        var retry = await PostOrder(SampleOrder() with { ExpectedTotalCents = 3498 }, Guid.NewGuid().ToString());
+        Assert.Equal(HttpStatusCode.Created, retry.StatusCode);
+        var replayOfStaleKey = await PostOrder(SampleOrder() with { ExpectedTotalCents = 3498 }, key);
+        Assert.Equal(HttpStatusCode.Created, replayOfStaleKey.StatusCode);
+    }
+
+    [Fact]
+    public async Task Update_with_a_stale_total_is_refused_and_leaves_the_order_unchanged()
+    {
+        var order = await CreateOrder();
+        var update = new OrderRequest([new LineItemRequest("medium", 1, ["chicken"])], null, null, ExpectedTotalCents: 1);
+
+        var response = await _client.PutAsJsonAsync($"/api/orders/{order.Id}", update, Json);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("/problems/price-changed", await response.Content.ReadAsStringAsync());
+        var current = await Get(order.Id);
+        Assert.Equal(order.Totals, current.Totals);
+        Assert.Equal(order.Version, current.Version);
+    }
+
     // ---- Submitting and retries ----
 
     [Fact]

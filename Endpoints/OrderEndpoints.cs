@@ -13,6 +13,9 @@ public static class OrderEndpoints
 {
     public const string IdempotencyHeader = "Idempotency-Key";
 
+    /// <summary>Problem type returned when the customer's expected total no longer matches.</summary>
+    public const string PriceChangedType = "/problems/price-changed";
+
     public static IEndpointRouteBuilder MapOrderEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/orders").WithTags("Orders");
@@ -53,6 +56,8 @@ public static class OrderEndpoints
             var pricing = await pricer.PriceAsync(request, ct);
             if (!pricing.IsValid)
                 return Results.ValidationProblem(pricing.Errors!);
+            if (PriceChanged(request, pricing.Quote!) is { } priceChanged)
+                return priceChanged; // nothing saved; the key stays unused
 
             var now = DateTime.UtcNow;
             var order = new Order
@@ -111,6 +116,8 @@ public static class OrderEndpoints
             var pricing = await pricer.PriceAsync(request, ct);
             if (!pricing.IsValid)
                 return Results.ValidationProblem(pricing.Errors!);
+            if (PriceChanged(request, pricing.Quote!) is { } priceChanged)
+                return priceChanged;
 
             ApplyQuote(order, pricing.Quote!, DateTime.UtcNow);
             order.Version++;
@@ -251,6 +258,29 @@ public static class OrderEndpoints
         order.TipCents = quote.TipCents;
         order.TotalCents = quote.TotalCents;
         order.UpdatedAtUtc = now;
+    }
+
+    /// <summary>
+    /// The customer's total is computed in their browser from the price list. If the server's
+    /// total differs (prices changed since the page loaded, or the client is wrong), refuse and
+    /// send the correct quote back so the client can reload prices and show the new total.
+    /// </summary>
+    private static IResult? PriceChanged(OrderRequest request, OrderQuote quote)
+    {
+        if (request.ExpectedTotalCents is not long expected || expected == quote.TotalCents)
+            return null;
+
+        return Results.Problem(
+            statusCode: StatusCodes.Status409Conflict,
+            type: PriceChangedType,
+            title: "Price changed",
+            detail: $"The total for this order is now {Money.Format(quote.TotalCents)}, not {Money.Format(expected)}. " +
+                    "Prices may have changed since the menu was loaded. Please review the new total.",
+            extensions: new Dictionary<string, object?>
+            {
+                ["expectedTotalCents"] = expected,
+                ["quote"] = quote.ToResponse(),
+            });
     }
 
     private static IResult OrderNotFound(Guid id) => Results.Problem(

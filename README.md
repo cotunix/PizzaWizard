@@ -9,7 +9,7 @@ A pizza order builder and the order service it talks to, built for the *Pizza-Dr
 | **Kitchen console** | Console app for the restaurant side: advances orders with a key press | `PizzaWizard.Kitchen/` |
 | **Tests** | xUnit: pricing and status unit tests, plus HTTP tests against the real API | `PizzaWizard.Tests/` |
 
-The builder, the kitchen console and the service are separate processes that talk only over HTTP. The builder does no pricing itself; every number it shows comes from the service.
+The builder, the kitchen console and the service are separate processes that talk only over HTTP. The builder loads the price list once and prices orders in the browser as the customer edits them; the service prices every order again at submit and refuses if the totals differ (see [the design write-up](#money-and-where-pricing-lives)).
 
 ## Running it
 
@@ -37,7 +37,9 @@ To start them separately instead, use three terminals: `dotnet run` in the repo 
 **Run the tests:**
 ```
 dotnet test PizzaWizard.slnx
+node --test PizzaWizard.Web/tests/pricing.test.mjs
 ```
+The second command tests the browser's copy of the pricing rules and needs Node.js 18 or later. It checks the same shared test cases as the C# tests (see [Tests](#tests)).
 
 The database file is `pizzawizard.db` in the repo root. Delete it to start fresh. The schema is created with `EnsureCreated` rather than migrations, so after a model change you must delete the file.
 
@@ -47,8 +49,9 @@ Every amount in a response is sent twice: in dollars with two decimal places for
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/menu` | Sizes, topping categories and toppings |
-| POST | `/api/orders/quote` | Price a draft order without saving it (used for the running total) |
+| GET | `/api/menu` | The price list: sizes, topping categories and toppings, tax rate, limits and a `pricingVersion`. Sent with an `ETag`, so rechecking it costs a `304` |
+| GET | `/api/promo-codes/{code}` | One promo code's rule (discount, minimum, exclusivity group), or `404` |
+| POST | `/api/orders/quote` | Price a draft order without saving it. Available for API clients; the web UI prices locally instead |
 | POST | `/api/orders` | Submit an order. Requires an `Idempotency-Key` header |
 | GET | `/api/orders/{id}` | The order, its status, description and charged totals |
 | PUT | `/api/orders/{id}` | Replace the order's contents. Only while `NotStarted` |
@@ -98,7 +101,20 @@ Returns `201 Created` with the order:
 ```
 Sending the same request again with the same key returns `200 OK` and the same order. Reusing the key with a different body returns `422`. A missing key returns `400`.
 
-**Quote, update:** same body as submit. Quote needs no key and saves nothing. Update replaces the whole order and returns `409` once the kitchen has started it.
+**Price check at submit:** the request may include `"expectedTotalCents": 3498`, the total the customer was shown. The web UI always sends it. If the server's total for the order is different, it saves nothing and returns `409` with type `/problems/price-changed`, the expected total, and the server's full quote:
+```json
+{
+  "type": "/problems/price-changed",
+  "title": "Price changed",
+  "status": 409,
+  "detail": "The total for this order is now $37.89, not $34.98. Prices may have changed since the menu was loaded. Please review the new total.",
+  "expectedTotalCents": 3498,
+  "quote": { "lineItems": [ ... ], "totals": { "totalCents": 3789, ... } }
+}
+```
+The idempotency key isn't used up by a refused submit.
+
+**Quote, update:** same body as submit. Quote needs no key and saves nothing. Update replaces the whole order, applies the same `expectedTotalCents` check, and returns `409` once the kitchen has started it.
 
 **Advance status (restaurant)**
 ```http
@@ -151,11 +167,13 @@ Each place the requirements left open, and what I decided.
 14. **Cancelled is a fifth status.** The spec lists four, but a cancelled order needs a final state. Cancelling keeps the order record rather than deleting it.
 15. **Status only moves forward, one step at a time:** Not Started → Started → Ready for Pickup → Delivered. The kitchen can't skip a step or go back.
 16. **Updating an order replaces its entire contents** (PUT with the full order) and re-prices it with the current menu.
-17. **Totals are fixed when the order is submitted or updated.** Reading an order returns those stored totals; it is never re-priced. If the menu changed between the customer's last quote and their submit, the price calculated at submit is the one charged, and the response shows it.
-18. **The order ID is what lets someone see or change an order.** There are no customer accounts (per the brief), so anyone with the ID can see, change or cancel that order. IDs are random GUIDs, so they can't be guessed.
-19. **The kitchen endpoints have no authentication**, per the brief.
-20. **Description format:** one line per line item, like `2 x Large pizza with Bacon, Pepperoni`. Toppings are listed alphabetically, and a pizza without toppings says `with no toppings`.
-21. **Idempotency keys never expire.** Fine for this exercise; see the cut list.
+17. **Totals are fixed when the order is submitted or updated.** Reading an order returns those stored totals; it is never re-priced.
+18. **A customer is never charged a total they weren't shown.** If prices changed after the page loaded, the submit is refused, and the page reloads prices and shows the new total for the customer to accept by submitting again. (An API client that leaves out `expectedTotalCents` is simply charged the current price.)
+19. **Promo codes aren't published.** The price list doesn't include them; each code is looked up when the customer applies it, so the list of valid codes can't be read from the menu. Codes could still be guessed one at a time; rate limiting is on the cut list.
+20. **The order ID is what lets someone see or change an order.** There are no customer accounts (per the brief), so anyone with the ID can see, change or cancel that order. IDs are random GUIDs, so they can't be guessed.
+21. **The kitchen endpoints have no authentication**, per the brief.
+22. **Description format:** one line per line item, like `2 x Large pizza with Bacon, Pepperoni`. Toppings are listed alphabetically, and a pizza without toppings says `with no toppings`.
+23. **Idempotency keys never expire.** Fine for this exercise; see the cut list.
 
 ## Design write-up
 
@@ -175,7 +193,16 @@ Each place the requirements left open, and what I decided.
 
 `Calculate` is a pure function of the order, the menu, the promo codes and the settings. It doesn't touch the database, so it can be tested on its own.
 
-**It runs only in the order service.** The builder shows a running total by calling `POST /api/orders/quote` after every change, so the total the customer sees and the total they are charged come from the same code, as the spec requires ("must match"). Pricing in both places would mean two implementations that could drift apart, for example rounding differently. The cost is a network round trip per change. I limit that by waiting 250 ms after the last change before asking, and by ignoring any answer that arrives after a newer change. Submit and update re-price on the server and store that result, so even a tampered client can't change the price charged.
+**It runs in both places: the browser for the running total, and the server as the authority.**
+
+My first version priced only on the server: the builder called `POST /api/orders/quote` after every change. That kept one implementation, but it costs a request per click. A busy evening, with many customers toggling toppings, becomes a flood of pricing requests, and if the service slows down the running total stalls with it. So now:
+
+1. **The builder loads the price list once** (`GET /api/menu`): sizes, topping percentages, tax rate and limits. When a customer applies a promo code, that one code's rule is fetched (`GET /api/promo-codes/{code}`).
+2. **It prices the order in the browser** with `pricing.js`, a line-by-line mirror of `OrderPricer.Calculate`: same steps, same per-step rounding, same validation messages. Money is integer cents, and percentages use exact integer arithmetic (JavaScript `BigInt`) rather than floating point. Editing an order makes no network requests at all.
+3. **The server prices the order again at submit (and update) and checks it.** The builder sends the total it showed as `expectedTotalCents`. If the server's total is different, nothing is saved and the response is `409 price-changed` with the correct quote. The builder then reloads the price list and promo rules, re-renders everything (size labels, topping percentages, line prices, totals) and shows a notice with the old and new totals. The customer accepts the new total by pressing the button again.
+4. **Stale tabs refresh themselves.** When the customer comes back to a tab that has been open for more than 5 minutes, the builder rechecks the price list. Because the menu is served with an `ETag`, that recheck is a `304 Not Modified` with no body unless prices actually changed.
+
+**Why this is safe with two implementations.** The server is still the only thing that decides what's charged; a wrong or tampered browser can only make a submit fail, never change a price. The risk of two copies is that they drift apart, so customers see refusals. That's covered by a shared file of 304 test cases (`PizzaWizard.Tests/TestData/pricing-vectors.json`). The cases were priced by a third, independent implementation (a short Python script using exact decimals). Both the C# test suite and the JavaScript test suite must reproduce every case exactly. The cases include awkward prices that land on half cents, to catch any rounding difference.
 
 ### Adding sizes, toppings, categories and promo codes
 
@@ -229,9 +256,11 @@ Status changes go through one transition table, `OrderStatusTransitions`. Custom
 - **No Docker Compose;** the run scripts cover the "one command" requirement.
 - **The UI has no automated tests in the repo.**
 - **The service runs over HTTP only;** the HTTPS profile isn't set up for the UI's cross-origin calls.
+- **The pricing rules exist twice (C# and JavaScript).** The shared test cases keep them in step, but a change to the rules means editing both files. Next step: generate the JS from one definition, or run the C# pricer in the browser via WebAssembly.
+- **No rate limiting,** for example on promo code lookups.
 
 **Next:**
-1. The `IPromoRule` refactor described above.
+1. The `IPromoRule` refactor described above. A new promo kind would then need a matching rule in `pricing.js` too, plus new shared test cases.
 2. Expire idempotency keys after about 24 hours, and record the response status so a replay can return exactly what the first attempt returned.
 3. Browser tests for the builder.
 4. Put the Docker Compose file and migrations in place.
@@ -239,7 +268,7 @@ Status changes go through one transition table, `OrderStatusTransitions`. Custom
 
 ## Tests
 
-Run with `dotnet test PizzaWizard.slnx`.
+Run with `dotnet test PizzaWizard.slnx`, and `node --test PizzaWizard.Web/tests/pricing.test.mjs` for the browser pricer.
 
 **What I chose to test, and why:**
 - **Pricing matches the spec (`OrderPricerTests`, `MoneyTests`).** Pricing correctness was the top priority in the brief. Covered:
@@ -250,12 +279,16 @@ Run with `dotnet test PizzaWizard.slnx`.
   - rounding halves up
   - discounts never below $0
   - both tip types and invalid tips
+- **The browser and the server price identically (`SharedPricingVectorTests`, `pricing.test.mjs`).** Since the running total is now calculated in the browser, the most important new invariant is that it equals what the server charges. Both pricers are run against the same 304 shared cases, generated by an independent reference implementation. The cases include half-cent results such as 12.5% of $5.00, stacked promos, and tip percentages like 17.3%. The JS tests also check that validation messages and order descriptions match the server's word for word.
 - **The totals always add up.** 1,000 randomly generated orders are priced and checked: each line total is unit price × quantity, the lines add up to the subtotal, the discount is between $0 and the subtotal, tax is 6.5% of the discounted subtotal, and total = subtotal − discount + tax + tip. The same order also always gets the same price. This finds rounding and ordering bugs that hand-picked examples miss.
 - **Validation messages:** each invalid input produces the expected message, and all problems are reported at once.
 - **Extensibility:** a new size, category, topping and promo code are priced without code changes.
 - **The status transition table:** every pair of statuses is checked, not just the allowed moves.
 - **The order service over HTTP (`OrderApiTests`), against a real SQLite file:**
   - the quoted total equals the charged total
+  - a submit or update with a stale `expectedTotalCents` is refused with the correct quote, saves nothing, and doesn't use up the idempotency key
+  - the price list has everything needed for pricing, and an unchanged price list returns `304`
+  - promo code rules are returned one at a time, and unknown codes get `404`
   - the cents fields match the dollar fields and add up exactly
   - retried, simultaneous and reused-key submits
   - updates and cancels are refused once an order has started
@@ -266,9 +299,8 @@ Run with `dotnet test PizzaWizard.slnx`.
   These are the lifecycle guarantees the design write-up promises, so they are tested through the real HTTP API.
 
 **Not covered:**
-- **The web UI.** I clicked through it by hand; there are no automated browser tests.
+- **The web UI as a whole.** Its pricing module is tested (above), but the page itself has no automated browser tests in the repo. I ran it in a headless browser against a stand-in API, including a price change partway through an order, but that harness isn't part of the repo.
 - **A customer update racing a kitchen start.** It uses the same version check as cancel-vs-start, which is tested, but this exact race isn't.
-- **A menu change between a quote and a submit.**
 - **Real network timeouts.** Retries are tested by repeating requests, not by dropping connections.
 
 ## AI usage note
