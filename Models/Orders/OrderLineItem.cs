@@ -19,5 +19,11 @@ public class OrderLineItem
     /// <summary>Keeps line items in the order the customer added them, for the order description.</summary>
     public int Position { get; set; }
 
+    /// <summary>Price of one pizza (base + toppings) in cents, captured when the order was priced.</summary>
+    public long UnitPriceCents { get; set; }
+
+    /// <summary>UnitPriceCents x Quantity.</summary>
+    public long LineTotalCents { get; set; }
+
     public List<OrderLineItemTopping> Toppings { get; set; } = [];
 }

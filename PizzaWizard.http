@@ -1,8 +1,70 @@
-@PizzaWizard_HostAddress = http://localhost:5135
+@host = http://localhost:5135
 
-GET {{PizzaWizard_HostAddress}}/openapi/v1.json
+### Menu
+GET {{host}}/api/menu
 Accept: application/json
 
-###
+### Quote a draft order (nothing saved) - use for the running total
+POST {{host}}/api/orders/quote
+Content-Type: application/json
 
+{
+  "lineItems": [
+    { "sizeId": "large", "quantity": 2, "toppingIds": ["pepperoni", "bacon"] },
+    { "sizeId": "small", "quantity": 1, "toppingIds": [] }
+  ],
+  "tip": { "type": "Percent", "value": 15 },
+  "promoCodes": ["SAVE5"]
+}
 
+### Submit the order (send the same request again to see the retry return the same order)
+# @name create
+POST {{host}}/api/orders
+Content-Type: application/json
+Idempotency-Key: 6f1c0a3e-2b7d-4c55-9a41-0d2e8f7b1c10
+
+{
+  "lineItems": [
+    { "sizeId": "large", "quantity": 2, "toppingIds": ["pepperoni", "bacon"] },
+    { "sizeId": "small", "quantity": 1, "toppingIds": [] }
+  ],
+  "tip": { "type": "Percent", "value": 15 },
+  "promoCodes": ["SAVE5"]
+}
+
+### Get the order / its status
+GET {{host}}/api/orders/{{create.response.body.$.id}}
+
+### Update the order (replaces it; only while NotStarted)
+PUT {{host}}/api/orders/{{create.response.body.$.id}}
+Content-Type: application/json
+
+{
+  "lineItems": [
+    { "sizeId": "medium", "quantity": 1, "toppingIds": ["chicken", "garlic"] }
+  ],
+  "tip": { "type": "Amount", "value": 3.50 },
+  "promoCodes": ["ILOVEPIZZA"]
+}
+
+### Cancel (only while NotStarted)
+POST {{host}}/api/orders/{{create.response.body.$.id}}/cancel
+
+### Kitchen: list orders waiting to be started
+GET {{host}}/api/kitchen/orders?status=NotStarted
+
+### Kitchen: advance status (Started -> ReadyForPickup -> Delivered)
+PUT {{host}}/api/kitchen/orders/{{create.response.body.$.id}}/status
+Content-Type: application/json
+
+{ "status": "Started" }
+
+### Invalid input example: conflicting promos, bad topping, negative tip
+POST {{host}}/api/orders/quote
+Content-Type: application/json
+
+{
+  "lineItems": [ { "sizeId": "large", "quantity": 0, "toppingIds": ["anchovies"] } ],
+  "tip": { "type": "Amount", "value": -1 },
+  "promoCodes": ["SAVE5", "ILOVEPIZZA"]
+}

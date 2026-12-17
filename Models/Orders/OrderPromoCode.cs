@@ -13,4 +13,7 @@ public class OrderPromoCode
 
     public required string Code { get; set; }
     public PromoCode PromoCode { get; set; } = null!;
+
+    /// <summary>Discount this code gave, in cents. 0 when the code was entered but its condition wasn't met.</summary>
+    public long DiscountCents { get; set; }
 }
