@@ -11,7 +11,7 @@ namespace PizzaWizard.Tests.Pricing;
 /// The browser prices orders with its own copy of the pricing rules (PizzaWizard.Web/wwwroot/js/pricing.js).
 /// Both copies must match these shared cases exactly, so the total a customer sees while building
 /// an order is the total the server charges. The cases were priced by a third, independent
-/// implementation (TestData/generate_pricing_vectors.py). The JS side runs the same file in
+/// implementation (TestData/generate-pricing-vectors.mjs). The JS side runs the same file in
 /// PizzaWizard.Web/tests/pricing.test.mjs.
 /// </summary>
 public class SharedPricingVectorTests

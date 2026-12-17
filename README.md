@@ -202,7 +202,7 @@ My first version priced only on the server: the builder called `POST /api/orders
 3. **The server prices the order again at submit (and update) and checks it.** The builder sends the total it showed as `expectedTotalCents`. If the server's total is different, nothing is saved and the response is `409 price-changed` with the correct quote. The builder then reloads the price list and promo rules, re-renders everything (size labels, topping percentages, line prices, totals) and shows a notice with the old and new totals. The customer accepts the new total by pressing the button again.
 4. **Stale tabs refresh themselves.** When the customer comes back to a tab that has been open for more than 5 minutes, the builder rechecks the price list. Because the menu is served with an `ETag`, that recheck is a `304 Not Modified` with no body unless prices actually changed.
 
-**Why this is safe with two implementations.** The server is still the only thing that decides what's charged; a wrong or tampered browser can only make a submit fail, never change a price. The risk of two copies is that they drift apart, so customers see refusals. That's covered by a shared file of 304 test cases (`PizzaWizard.Tests/TestData/pricing-vectors.json`). The cases were priced by a third, independent implementation (a short Python script using exact decimals). Both the C# test suite and the JavaScript test suite must reproduce every case exactly. The cases include awkward prices that land on half cents, to catch any rounding difference.
+**Why this is safe with two implementations.** The server is still the only thing that decides what's charged; a wrong or tampered browser can only make a submit fail, never change a price. The risk of two copies is that they drift apart, so customers see refusals. That's covered by a shared file of 304 test cases (`PizzaWizard.Tests/TestData/pricing-vectors.json`). The cases were priced by a third, independent implementation: `generate-pricing-vectors.mjs`, a short Node script written straight from the spec with exact integer arithmetic. It shares no code with `pricing.js`. You only need to run it after changing the pricing rules (`node PizzaWizard.Tests/TestData/generate-pricing-vectors.mjs`); the tests read the generated JSON. Both the C# test suite and the JavaScript test suite must reproduce every case exactly. The cases include awkward prices that land on half cents, to catch any rounding difference.
 
 ### Adding sizes, toppings, categories and promo codes
 
@@ -295,12 +295,16 @@ Run with `dotnet test PizzaWizard.slnx`, and `node --test PizzaWizard.Web/tests/
   - cancelling twice is safe
   - the kitchen can't skip or reverse a status
   - when a cancel and a kitchen start race, exactly one wins
+  - when a customer's change and a kitchen start race, each side's response matches what's stored, and no change lands on a started order
+- **The worst-case race, forced every time (`ConcurrencyTests`).** In the races above, one request usually finishes before the other reads the order, so the status check settles it. Running them showed the `Version` check never actually fired. These tests use a test-only hook in EF Core (`SaveBarrier`) that holds each save until both requests have read the order, so both pass the status check and write against the same version. They check that:
+  - the database rejects a save based on a stale version
+  - for cancel vs. kitchen start, and for a customer change vs. kitchen start, exactly one request wins and the other gets `409` from the version check
+  - the losing write leaves no trace, including the line items a failed change would have replaced
 
   These are the lifecycle guarantees the design write-up promises, so they are tested through the real HTTP API.
 
 **Not covered:**
 - **The web UI as a whole.** Its pricing module is tested (above), but the page itself has no automated browser tests in the repo. I ran it in a headless browser against a stand-in API, including a price change partway through an order, but that harness isn't part of the repo.
-- **A customer update racing a kitchen start.** It uses the same version check as cancel-vs-start, which is tested, but this exact race isn't.
 - **Real network timeouts.** Retries are tested by repeating requests, not by dropping connections.
 
 ## AI usage note

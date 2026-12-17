@@ -4,11 +4,12 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using PizzaWizard.Contracts;
 using PizzaWizard.Models.Orders;
+using Xunit.Abstractions;
 
 namespace PizzaWizard.Tests.Api;
 
 /// <summary>End-to-end tests through HTTP: retries, lifecycle rules and races.</summary>
-public class OrderApiTests(PizzaWizardApiFactory factory) : IClassFixture<PizzaWizardApiFactory>
+public class OrderApiTests(PizzaWizardApiFactory factory, ITestOutputHelper output) : IClassFixture<PizzaWizardApiFactory>
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -362,7 +363,50 @@ public class OrderApiTests(PizzaWizardApiFactory factory) : IClassFixture<PizzaW
             Assert.Contains(HttpStatusCode.Conflict, new[] { cancel.StatusCode, start.StatusCode });
 
             var expected = cancel.StatusCode == HttpStatusCode.OK ? OrderStatus.Cancelled : OrderStatus.Started;
-            Assert.Equal(expected, (await Get(order.Id)).Status);
+            var final = (await Get(order.Id)).Status;
+            Assert.Equal(expected, final);
+            output.WriteLine($"Run {attempt + 1,2}: cancel {(int)cancel.StatusCode}, kitchen start {(int)start.StatusCode} -> {final}");
+        }
+    }
+
+    [Fact]
+    public async Task When_a_customer_change_and_kitchen_start_race_both_sides_are_told_the_truth()
+    {
+        // Possible outcomes, all correct:
+        //  - change saved first, then the kitchen starts the changed order: both 200
+        //  - kitchen starts first: the change is refused (409) and the original order is made
+        //  - both read the same version: one save wins, the other gets 409
+        // What must never happen: a side is told it succeeded but its write isn't what's stored,
+        // or a change lands on an order the kitchen has already started.
+        var change = new OrderRequest([new LineItemRequest("medium", 1, ["chicken"])], null, null); // $7.77
+
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            var order = await CreateOrder(); // $33.56 subtotal
+
+            var changeTask = _client.PutAsJsonAsync($"/api/orders/{order.Id}", change, Json);
+            var startTask = SetStatus(order.Id, OrderStatus.Started);
+            await Task.WhenAll(changeTask, startTask);
+            var changed = await changeTask;
+            var start = await startTask;
+
+            Assert.Contains(changed.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Conflict });
+            Assert.Contains(start.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Conflict });
+            Assert.True(changed.IsSuccessStatusCode || start.IsSuccessStatusCode, "At least one side must win.");
+
+            var final = await Get(order.Id);
+            var changeIsStored = final.Totals.SubtotalCents == 777;
+
+            // The customer's change is stored if and only if they were told it was saved.
+            Assert.Equal(changed.IsSuccessStatusCode, changeIsStored);
+            // The order is Started if and only if the kitchen was told it was.
+            Assert.Equal(start.IsSuccessStatusCode, final.Status == OrderStatus.Started);
+            // Once Started, nothing else was written: the start was the order's last change.
+            if (final.Status == OrderStatus.Started)
+                Assert.Equal(final.StatusChangedAtUtc, final.UpdatedAtUtc);
+
+            output.WriteLine($"Run {attempt + 1,2}: customer change {(int)changed.StatusCode}, kitchen start {(int)start.StatusCode} " +
+                             $"-> {final.Status}, {(changeIsStored ? "changed order" : "original order")}");
         }
     }
 }
