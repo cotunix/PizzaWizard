@@ -32,8 +32,9 @@ public static class MenuEndpoints
                 .ToListAsync(ct);
 
             var promos = await db.PromoCodes.AsNoTracking().Where(p => p.IsActive).ToListAsync(ct);
+            var taxPercent = await db.GetTaxPercentAsync(options.LocationId, ct);
 
-            var version = PricingVersion.Compute(sizes, categories, promos, options);
+            var version = PricingVersion.Compute(sizes, categories, promos, taxPercent, options);
             var etag = $"\"{version}\"";
             http.Response.Headers.ETag = etag;
             http.Response.Headers.CacheControl = "no-cache"; // always revalidate, using the ETag
@@ -49,7 +50,7 @@ public static class MenuEndpoints
                     c.PricePercentOfBase,
                     c.Toppings.OrderBy(t => t.Name, StringComparer.Ordinal)
                         .Select(t => new ToppingResponse(t.Id, t.Name)).ToList())).ToList(),
-                options.TaxPercent,
+                taxPercent,
                 new PricingLimitsResponse(
                     options.MaxLineItems,
                     options.MaxQuantityPerLine,

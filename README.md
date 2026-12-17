@@ -160,7 +160,7 @@ Each place the requirements left open, and what I decided.
 10. **A discount can never take the order below $0.**
 11. **Promo codes ignore case and surrounding spaces; entering the same code twice counts once.** An unknown code is an error.
 12. **Limits:** 1 to 100 pizzas per line item, up to 50 line items, tip from $0 to $1,000 in whole cents, or 0% to 100%. Negative values are rejected.
-13. **The tax rate and these limits are configuration** (the `Pricing` section of `appsettings.json`), not code.
+13. **Every price input lives in the database, tax included.** Sizes, topping categories, toppings, promo codes and the tax rate are all database rows, so the database is the one source of truth for pricing. The tax rate is in a `LocationTaxRates` table: one row per restaurant location, named so it's clear it only holds tax, not general location data. The brief has one restaurant, so there's one row (`main`), and the `Pricing:LocationId` setting says which row this service uses. Adding locations later wouldn't need a schema change. The validation limits (quantity, number of line items, tip caps) aren't prices, so they stay in the `Pricing` section of `appsettings.json`.
 
 **Orders and lifecycle**
 
@@ -296,6 +296,7 @@ Run with `dotnet test PizzaWizard.slnx`, and `node --test PizzaWizard.Web/tests/
   - the kitchen can't skip or reverse a status
   - when a cancel and a kitchen start race, exactly one wins
   - when a customer's change and a kitchen start race, each side's response matches what's stored, and no change lands on a started order
+- **A price change while the service is running (`PriceChangeTests`).** The test changes the tax rate in the database. It then checks that the price list shows the new rate with a new `pricingVersion`, that a submit carrying the old total is refused with the correct new total ($35.47 at 8%), and that submitting the new total places the order. This is the automated version of the manual check in the AI usage note.
 - **The worst-case race, forced every time (`ConcurrencyTests`).** In the races above, one request usually finishes before the other reads the order, so the status check settles it. Running them showed the `Version` check never actually fired. These tests use a test-only hook in EF Core (`SaveBarrier`) that holds each save until both requests have read the order, so both pass the status check and write against the same version. They check that:
   - the database rejects a save based on a stale version
   - for cancel vs. kitchen start, and for a customer change vs. kitchen start, exactly one request wins and the other gets `409` from the version check
@@ -315,4 +316,4 @@ I used Claude to draft the data model, the API endpoints, the pricing code, the 
 
 **One AI output I had to fix:** in the first version of the tests, the helper `TestMenu.Quote` built its failure message before checking whether the order was valid. Building that message read `Errors`, which is null for a valid order, so 23 pricing tests crashed instead of checking anything. The test run's stack traces all pointed to that one line, and the fix was to build the message only when the order is actually invalid.
 
-**One thing I checked myself rather than trusting the AI:** *TODO: describe one thing you verified by hand, and how.*
+**One thing I checked myself rather than trusting the AI:** that a price change between building an order and submitting it is caught, so a customer is never charged a total they weren't shown. With an order built in the browser, I changed the tax rate (at the time a `TaxPercent` setting in `appsettings.json`; it now lives in the `LocationTaxRates` table), restarted the order service without refreshing the page, and pressed Place order. The first time, the order went straight through at the new price with no warning, even though the automated tests passed. That led to two fixes: the web UI now sends `Cache-Control: no-cache` so the browser can't keep running an old copy of the page's scripts, and a price change picked up in the background now blocks Place order until the customer acknowledges the new total. On the retry, the submit was refused and the page showed the customer the new total to review before ordering.

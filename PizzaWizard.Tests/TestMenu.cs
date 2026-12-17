@@ -45,7 +45,10 @@ public sealed class TestMenu
         },
     };
 
-    public PricingOptions Options { get; } = new() { TaxPercent = 6.5m };
+    /// <summary>The spec's 6.5%. In the app this comes from the LocationTaxRates table.</summary>
+    public decimal TaxPercent { get; set; } = 6.5m;
+
+    public PricingOptions Options { get; } = new();
 
     public TestMenu()
     {
@@ -69,7 +72,7 @@ public sealed class TestMenu
         Toppings[id] = new Topping { Id = id, Name = name, CategoryId = category.Id, Category = category };
 
     public PricingResult Price(OrderRequest request) =>
-        OrderPricer.Calculate(request, Sizes, Toppings, Promos, Options);
+        OrderPricer.Calculate(request, Sizes, Toppings, Promos, TaxPercent, Options);
 
     /// <summary>Prices a request that is expected to be valid and returns the quote.</summary>
     public OrderQuote Quote(OrderRequest request)

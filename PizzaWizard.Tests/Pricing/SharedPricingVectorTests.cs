@@ -52,7 +52,6 @@ public class SharedPricingVectorTests
 
         var options = new PricingOptions
         {
-            TaxPercent = file.Menu.TaxPercent,
             MaxLineItems = file.Menu.Limits.MaxLineItems,
             MaxQuantityPerLine = file.Menu.Limits.MaxQuantityPerLine,
             MaxTipAmount = file.Menu.Limits.MaxTipAmountCents / 100m,
@@ -63,7 +62,7 @@ public class SharedPricingVectorTests
 
         foreach (var c in file.Cases)
         {
-            var result = OrderPricer.Calculate(c.Request, sizes, toppings, promos, options);
+            var result = OrderPricer.Calculate(c.Request, sizes, toppings, promos, file.Menu.TaxPercent, options);
             Assert.True(result.IsValid, c.Name);
             var q = result.Quote!;
 

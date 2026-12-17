@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PizzaWizard.Models.Locations;
 using PizzaWizard.Models.Menu;
 using PizzaWizard.Models.Orders;
 using PizzaWizard.Models.Promotions;
@@ -11,6 +12,7 @@ public class PizzaWizardDbContext(DbContextOptions<PizzaWizardDbContext> options
     public DbSet<ToppingCategory> ToppingCategories => Set<ToppingCategory>();
     public DbSet<Topping> Toppings => Set<Topping>();
     public DbSet<PromoCode> PromoCodes => Set<PromoCode>();
+    public DbSet<LocationTaxRate> LocationTaxRates => Set<LocationTaxRate>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<OrderLineItem> OrderLineItems => Set<OrderLineItem>();
 
@@ -46,6 +48,15 @@ public class PizzaWizardDbContext(DbContextOptions<PizzaWizardDbContext> options
             e.Property(x => x.Code).HasMaxLength(50);
             e.Property(x => x.DiscountType).HasConversion<string>().HasMaxLength(30);
             e.Property(x => x.ExclusivityGroup).HasMaxLength(50);
+        });
+
+        // ---- Tax ----
+        b.Entity<LocationTaxRate>(e =>
+        {
+            e.ToTable("LocationTaxRates");
+            e.HasKey(x => x.LocationId);
+            e.Property(x => x.LocationId).HasMaxLength(50);
+            e.Property(x => x.LocationName).HasMaxLength(100);
         });
 
         // ---- Orders ----
@@ -112,6 +123,9 @@ public class PizzaWizardDbContext(DbContextOptions<PizzaWizardDbContext> options
             new Topping { Id = "artichoke-hearts", Name = "Artichoke hearts", CategoryId = "premium" },
             new Topping { Id = "sun-dried-tomatoes", Name = "Sun-dried tomatoes", CategoryId = "premium" },
             new Topping { Id = "pineapple", Name = "Pineapple", CategoryId = "premium" });
+
+        b.Entity<LocationTaxRate>().HasData(
+            new LocationTaxRate { LocationId = "main", LocationName = "PizzaWizard", TaxPercent = 6.5m });
 
         b.Entity<PromoCode>().HasData(
             new PromoCode

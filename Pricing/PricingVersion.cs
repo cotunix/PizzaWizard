@@ -15,6 +15,7 @@ public static class PricingVersion
         IEnumerable<Size> sizes,
         IEnumerable<ToppingCategory> categories,
         IEnumerable<PromoCode> promos,
+        decimal taxPercent,
         PricingOptions options)
     {
         var canonical = new
@@ -39,7 +40,7 @@ public static class PricingVersion
                     p.MinimumSubtotalExclusiveCents,
                     p.ExclusivityGroup,
                 }),
-            options.TaxPercent,
+            taxPercent,
             options.MaxLineItems,
             options.MaxQuantityPerLine,
             options.MaxTipAmount,

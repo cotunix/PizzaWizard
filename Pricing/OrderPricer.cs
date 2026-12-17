@@ -20,8 +20,9 @@ public sealed class OrderPricer(PizzaWizardDbContext db, IOptions<PricingOptions
         var toppings = await db.Toppings.AsNoTracking().Include(t => t.Category)
             .Where(t => t.IsActive).ToDictionaryAsync(t => t.Id, ct);
         var promos = await db.PromoCodes.AsNoTracking().Where(p => p.IsActive).ToDictionaryAsync(p => p.Code, ct);
+        var taxPercent = await db.GetTaxPercentAsync(options.Value.LocationId, ct);
 
-        return Calculate(request, sizes, toppings, promos, options.Value);
+        return Calculate(request, sizes, toppings, promos, taxPercent, options.Value);
     }
 
     /// <summary>Pure pricing function: no database, so it can be unit tested directly.</summary>
@@ -30,6 +31,7 @@ public sealed class OrderPricer(PizzaWizardDbContext db, IOptions<PricingOptions
         IReadOnlyDictionary<string, Size> sizes,
         IReadOnlyDictionary<string, Topping> toppings,
         IReadOnlyDictionary<string, PromoCode> promos,
+        decimal taxPercent,
         PricingOptions options)
     {
         var errors = new Dictionary<string, List<string>>();
@@ -187,7 +189,7 @@ public sealed class OrderPricer(PizzaWizardDbContext db, IOptions<PricingOptions
         }
 
         var taxable = subtotal - discount;
-        var tax = Money.PercentOf(taxable, options.TaxPercent);
+        var tax = Money.PercentOf(taxable, taxPercent);
 
         long tipCents = tip.Type switch
         {
