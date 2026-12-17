@@ -75,9 +75,12 @@ public sealed class TestMenu
     public OrderQuote Quote(OrderRequest request)
     {
         var result = Price(request);
-        Assert.True(result.IsValid,
-            "Expected a valid order but got: " +
-            string.Join("; ", result.Errors!.SelectMany(e => e.Value.Select(m => $"{e.Key}: {m}"))));
+        if (!result.IsValid)
+        {
+            // Build the message only on failure: Errors is null when the order is valid.
+            Assert.Fail("Expected a valid order but got: " +
+                string.Join("; ", result.Errors!.SelectMany(e => e.Value.Select(m => $"{e.Key}: {m}"))));
+        }
         return result.Quote!;
     }
 
