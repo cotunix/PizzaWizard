@@ -31,13 +31,12 @@
         <fieldset class="group">
           <legend>Tip</legend>
           <div class="radio-row">
-            <label><input type="radio" name="tip-type" value="None" checked> No tip</label>
-            <label><input type="radio" name="tip-type" value="Amount"> Dollar amount</label>
+            <label><input type="radio" name="tip-type" value="Amount" checked> Dollar amount</label>
             <label><input type="radio" name="tip-type" value="Percent"> Percent of bill</label>
           </div>
           <div class="tip-input">
-            <span id="tip-prefix" class="affix" hidden>$</span>
-            <input id="tip-value" type="text" inputmode="decimal" autocomplete="off" disabled aria-label="Tip value">
+            <span id="tip-prefix" class="affix">$</span>
+            <input id="tip-value" type="text" inputmode="decimal" autocomplete="off" value="0.00" aria-label="Tip value">
             <span id="tip-suffix" class="affix" hidden>%</span>
           </div>
           <p class="error" id="tip-error"></p>

@@ -7,12 +7,13 @@ const QUOTE_DELAY_MS = 250;
 const POLL_MS = 5000;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TERMINAL = new Set(["Delivered", "Cancelled"]);
+const TIP_DEFAULTS = { Amount: "0.00", Percent: "0" };
 
 const state = {
   menu: null,
   lines: [],              // { key, sizeId, quantity (as typed), toppingIds: Set }
-  tipType: "None",
-  tipValue: "",
+  tipType: "Amount",
+  tipValues: { ...TIP_DEFAULTS }, // what the customer typed for each mode, so switching back keeps it
   promoCodes: [],
   quote: null,            // last quote from the service: the only source of prices shown
   errors: null,           // validation errors keyed like the service's: "lineItems[0].quantity"
@@ -83,10 +84,10 @@ function wireEvents() {
       state.tipType = radio.value;
       renderTip();
       orderChanged();
-      if (state.tipType !== "None") $("#tip-value").focus();
+      $("#tip-value").focus();
     }));
   $("#tip-value").addEventListener("input", (e) => {
-    state.tipValue = e.target.value;
+    state.tipValues[state.tipType] = e.target.value;
     orderChanged();
   });
 
@@ -140,8 +141,8 @@ function newLine(sizeId = state.menu.sizes[0]?.id ?? "", quantity = "1", topping
 
 function resetBuilder() {
   state.lines = [newLine()];
-  state.tipType = "None";
-  state.tipValue = "";
+  state.tipType = "Amount";
+  state.tipValues = { ...TIP_DEFAULTS };
   state.promoCodes = [];
   state.editingOrderId = null;
   $("#promo-input").value = "";
@@ -153,7 +154,10 @@ function resetBuilder() {
 function loadIntoBuilder(order) {
   state.lines = order.lineItems.map((l) => newLine(l.sizeId, l.quantity, l.toppings.map((t) => t.id)));
   state.tipType = order.tip.type;
-  state.tipValue = order.tip.type === "None" ? "" : String(order.tip.value);
+  state.tipValues = { ...TIP_DEFAULTS };
+  state.tipValues[order.tip.type] = order.tip.type === "Amount"
+    ? Number(order.tip.value).toFixed(2)
+    : String(order.tip.value);
   state.promoCodes = order.promos.map((p) => p.code);
   state.editingOrderId = order.id;
   $("#promo-message").textContent = "";
@@ -169,9 +173,7 @@ function buildRequest() {
       quantity: Number(l.quantity),
       toppingIds: [...l.toppingIds],
     })),
-    tip: state.tipType === "None"
-      ? { type: "None", value: 0 }
-      : { type: state.tipType, value: Number(state.tipValue) },
+    tip: { type: state.tipType, value: Number(currentTipValue()) },
     promoCodes: [...state.promoCodes],
   };
 }
@@ -185,17 +187,19 @@ function validateLocally() {
     if (!/^\d+$/.test(line.quantity.trim())) add(`lineItems[${i}].quantity`, "Quantity must be a whole number from 1 to 100.");
   });
 
-  if (state.tipType !== "None") {
-    const value = state.tipValue.trim();
-    if (value === "") {
-      add("tip.value", state.tipType === "Amount"
-        ? "Enter a tip amount, like 3.50, or choose No tip."
-        : "Enter a tip percentage, like 15, or choose No tip.");
-    } else if (!/^\d+(\.\d+)?$/.test(value)) {
-      add("tip.value", "The tip must be a positive number, like 3.50 or 15.");
-    }
+  const tip = currentTipValue().trim();
+  if (tip === "") {
+    add("tip.value", state.tipType === "Amount"
+      ? "Enter a tip amount, like 3.50. Enter 0.00 for no tip."
+      : "Enter a tip percentage, like 15. Enter 0 for no tip.");
+  } else if (!/^\d+(\.\d+)?$/.test(tip)) {
+    add("tip.value", "The tip must be a number, like 3.50 or 15.");
   }
   return Object.keys(errors).length ? errors : null;
+}
+
+function currentTipValue() {
+  return state.tipValues[state.tipType] ?? "";
 }
 
 function onLineInput(e) {
@@ -481,9 +485,8 @@ function lineHtml(line, index) {
 function renderTip() {
   document.querySelectorAll("input[name='tip-type']").forEach((r) => { r.checked = r.value === state.tipType; });
   const input = $("#tip-value");
-  input.disabled = state.tipType === "None";
-  input.value = state.tipValue;
-  input.placeholder = state.tipType === "Amount" ? "3.50" : state.tipType === "Percent" ? "15" : "";
+  input.value = currentTipValue();
+  input.placeholder = TIP_DEFAULTS[state.tipType];
   $("#tip-prefix").hidden = state.tipType !== "Amount";
   $("#tip-suffix").hidden = state.tipType !== "Percent";
 }

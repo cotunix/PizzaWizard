@@ -113,7 +113,7 @@ Each place the requirements left open, and what I decided.
 2. **Each topping is priced separately and rounded per topping**, as its category's percent of that pizza's base price. All current toppings come to whole cents anyway, so this only matters for future menu items.
 3. **A topping can be added at most once per pizza.** There is no "double pepperoni"; asking for a topping twice is an error.
 4. **"Tax is 6.5% of the total order" means the subtotal after discounts.** Tax is not charged on the tip.
-5. **"Tip as a percentage of the total bill" means after discount and tax.** The tip itself is not taxed or discounted.
+5. **"Tip as a percentage of the total bill" means after discount and tax.** The tip itself is not taxed or discounted. There is no separate "no tip" option: the tip is always a dollar amount or a percentage, starting at $0.00 (or 0% if the customer switches to percent). A request with no tip is treated as a $0.00 tip.
 6. **ILOVEPIZZA** takes 10% off the subtotal of the pizzas (before tax).
 7. **SAVE5's "over $20" is strict and uses the subtotal before any discount and before tax.** Exactly $20.00 does not qualify.
 8. **SAVE5 on an order of $20 or less is accepted but not applied**, and the quote says why. It is not an error, because the order may grow past $20 as the customer keeps building it, and it is checked again on every change, on submit and on update.

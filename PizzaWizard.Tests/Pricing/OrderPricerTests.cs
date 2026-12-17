@@ -178,10 +178,32 @@ public class OrderPricerTests
     }
 
     [Fact]
-    public void Tip_value_is_ignored_when_tip_type_is_none()
+    public void Missing_tip_defaults_to_a_zero_dollar_tip()
     {
-        var q = _menu.Quote(WithTip(Order(Line("large")), TipType.None, 5m));
+        var q = _menu.Quote(Order(Line("large"))); // no tip in the request
+
+        Assert.Equal(TipType.Amount, q.TipType);
+        Assert.Equal(0m, q.TipValue);
         Assert.Equal(0, q.TipCents);
+        Assert.Equal(1278, q.TotalCents);
+    }
+
+    [Theory]
+    [InlineData(TipType.Amount)]
+    [InlineData(TipType.Percent)]
+    public void Zero_tip_in_either_mode_adds_nothing(TipType type)
+    {
+        var q = _menu.Quote(WithTip(Order(Line("large")), type, 0m));
+
+        Assert.Equal(0, q.TipCents);
+        Assert.Equal(1278, q.TotalCents);
+    }
+
+    [Fact]
+    public void Unknown_tip_type_is_rejected()
+    {
+        var result = _menu.Price(WithTip(Order(Line("large")), (TipType)99, 1m));
+        Assert.True(result.Errors!.ContainsKey("tip.type"));
     }
 
     [Theory]

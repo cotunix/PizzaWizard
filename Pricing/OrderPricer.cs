@@ -137,11 +137,10 @@ public sealed class OrderPricer(PizzaWizardDbContext db, IOptions<PricingOptions
         }
 
         // ---- Tip ----
-        var tip = request.Tip ?? new TipRequest(TipType.None, 0m);
+        // No tip given means a $0.00 dollar tip.
+        var tip = request.Tip ?? new TipRequest(TipType.Amount, 0m);
         switch (tip.Type)
         {
-            case TipType.None:
-                break;
             case TipType.Amount:
                 if (tip.Value < 0)
                     Error("tip.value", "Tip can't be negative.");
@@ -155,7 +154,7 @@ public sealed class OrderPricer(PizzaWizardDbContext db, IOptions<PricingOptions
                     Error("tip.value", $"Tip percentage must be between 0 and {options.MaxTipPercent}.");
                 break;
             default:
-                Error("tip.type", "Tip type must be None, Amount or Percent.");
+                Error("tip.type", "Tip type must be Amount or Percent.");
                 break;
         }
 
@@ -196,10 +195,8 @@ public sealed class OrderPricer(PizzaWizardDbContext db, IOptions<PricingOptions
             TipType.Percent => Money.PercentOf(taxable + tax, tip.Value),
             _ => 0L,
         };
-        var tipValue = tip.Type == TipType.None ? 0m : tip.Value;
-
         return PricingResult.Success(new OrderQuote(
-            lines, pricedPromos, tip.Type, tipValue,
+            lines, pricedPromos, tip.Type, tip.Value,
             subtotal, discount, tax, tipCents, taxable + tax + tipCents));
     }
 }

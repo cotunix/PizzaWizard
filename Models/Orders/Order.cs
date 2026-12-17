@@ -25,9 +25,9 @@ public class Order
 
     public List<OrderPromoCode> PromoCodes { get; set; } = [];
 
-    public TipType TipType { get; set; } = TipType.None;
+    public TipType TipType { get; set; } = TipType.Amount;
 
-    /// <summary>Dollars or percent depending on <see cref="TipType"/>. Ignored when TipType is None.</summary>
+    /// <summary>Dollars or percent depending on <see cref="TipType"/>. Defaults to a $0.00 tip.</summary>
     public decimal TipValue { get; set; }
 
     // Server-computed price snapshot, in whole cents. Written whenever the order is created or
