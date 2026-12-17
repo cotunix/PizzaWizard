@@ -2,12 +2,14 @@
 
 A pizza order builder and the order service it talks to, built for the *Pizza-Driven Development* take-home.
 
+**Time spent:** 3 hours on the code and testing, plus about 15 minutes polishing this README.
+
 | Part | What it is | Where |
 |---|---|---|
 | **Order service** | ASP.NET Core minimal API, EF Core, SQLite | repo root (`PizzaWizard.csproj`) |
 | **Order builder** | Static HTML/JS web UI served by its own small ASP.NET Core process | `PizzaWizard.Web/` |
 | **Kitchen console** | Console app for the restaurant side: advances orders with a key press | `PizzaWizard.Kitchen/` |
-| **Tests** | xUnit: pricing and status unit tests, plus HTTP tests against the real API | `PizzaWizard.Tests/` |
+| **Tests** | xUnit: pricing and status unit tests, plus HTTP tests against the real API. Node tests for the browser's pricing code | `PizzaWizard.Tests/`, `PizzaWizard.Web/tests/` |
 
 The builder, the kitchen console and the service are separate processes that talk only over HTTP. The builder loads the price list once and prices orders in the browser as the customer edits them; the service prices every order again at submit and refuses if the totals differ (see [the design write-up](#money-and-where-pricing-lives)).
 
@@ -15,11 +17,11 @@ The builder, the kitchen console and the service are separate processes that tal
 
 Requires the .NET 11 SDK. Nothing else: the SQLite database is created and seeded with the menu on first start.
 
-**Start both (Windows):**
+**Start everything (Windows):**
 ```
 run
 ```
-**Start both (macOS/Linux):**
+**Start everything (macOS/Linux):**
 ```
 ./run.sh
 ```
@@ -114,7 +116,7 @@ Sending the same request again with the same key returns `200 OK` and the same o
 ```
 The idempotency key isn't used up by a refused submit.
 
-**Quote, update:** same body as submit. Quote needs no key and saves nothing. Update replaces the whole order, applies the same `expectedTotalCents` check, and returns `409` once the kitchen has started it.
+**Quote, update:** same body as submit. Quote needs no key and saves nothing. Update replaces the whole order, applies the same `expectedTotalCents` check, and returns `409` once the kitchen has started it (unless it's a retry of a change that was already saved; see [Order lifecycle](#order-lifecycle)).
 
 **Advance status (restaurant)**
 ```http
@@ -148,40 +150,42 @@ If the customer cancelled an order since the last refresh, pressing its key show
 Each place the requirements left open, and what I decided.
 
 **Pricing**
-1. **Money is whole cents.** Amounts are stored and added as integer cents. A percentage is the only thing that can produce a fraction of a cent, and each percentage result is rounded to the nearest cent, with halves rounded up (away from zero), as soon as it is calculated.
-2. **Each topping is priced separately and rounded per topping**, as its category's percent of that pizza's base price. All current toppings come to whole cents anyway, so this only matters for future menu items.
-3. **A topping can be added at most once per pizza.** There is no "double pepperoni"; asking for a topping twice is an error.
-4. **"Tax is 6.5% of the total order" means the subtotal after discounts.** Tax is not charged on the tip.
-5. **"Tip as a percentage of the total bill" means after discount and tax.** The tip itself is not taxed or discounted. There is no separate "no tip" option: the tip is always a dollar amount or a percentage, starting at $0.00 (or 0% if the customer switches to percent). A request with no tip is treated as a $0.00 tip.
-6. **ILOVEPIZZA** takes 10% off the subtotal of the pizzas (before tax).
-7. **SAVE5's "over $20" is strict and uses the subtotal before any discount and before tax.** Exactly $20.00 does not qualify.
-8. **SAVE5 on an order of $20 or less is accepted but not applied**, and the quote says why. It is not an error, because the order may grow past $20 as the customer keeps building it, and it is checked again on every change, on submit and on update.
-9. **Entering both SAVE5 and ILOVEPIZZA is an error**, rather than silently picking the better one. The customer is told to choose one.
-10. **A discount can never take the order below $0.**
-11. **Promo codes ignore case and surrounding spaces; entering the same code twice counts once.** An unknown code is an error.
-12. **Limits:** 1 to 100 pizzas per line item, up to 50 line items, tip from $0 to $1,000 in whole cents, or 0% to 100%. Negative values are rejected.
-13. **Every price input lives in the database, tax included.** Sizes, topping categories, toppings, promo codes and the tax rate are all database rows, so the database is the one source of truth for pricing. The tax rate is in a `LocationTaxRates` table: one row per restaurant location, named so it's clear it only holds tax, not general location data. The brief has one restaurant, so there's one row (`main`), and the `Pricing:LocationId` setting says which row this service uses. Adding locations later wouldn't need a schema change. The validation limits (quantity, number of line items, tip caps) aren't prices, so they stay in the `Pricing` section of `appsettings.json`.
+1. **Money is stored and calculated as whole cents.** I stored money as an integer number of cents because of SQLite's limitations (see the design write-up), and I pass the cents values through the API as well, so any calculation a client does is on whole numbers rather than dollar amounts that could pick up rounding errors.
+2. **Fractional cents are rounded to the nearest whole cent, with exact halves rounded up.** Only percentages produce fractions of a cent (topping prices, ILOVEPIZZA, tax, a percentage tip). Each amount is rounded once, on its own, and the rounded amounts are then added up to make the total. Adding everything first and rounding at the end could leave a receipt whose lines don't add up to its total.
+3. **Each topping is priced separately and rounded per topping**, as its category's percent of that pizza's base price. All current toppings come to whole cents anyway, so this only matters for future menu items.
+4. **A topping can be added at most once per pizza.** There is no "double pepperoni"; asking for a topping twice is an error.
+5. **"Tax is 6.5% of the total order" means the subtotal after discounts.** Tax is not charged on the tip.
+6. **"Tip as a percentage of the total bill" means after discount and tax.** The tip itself is not taxed or discounted. There is no separate "no tip" option: the tip is always a dollar amount or a percentage, starting at $0.00 (or 0% if the customer switches to percent). A request with no tip is treated as a $0.00 tip.
+7. **ILOVEPIZZA** takes 10% off the subtotal of the pizzas (before tax).
+8. **SAVE5's "over $20" is strict and uses the subtotal before any discount and before tax.** Exactly $20.00 does not qualify.
+9. **SAVE5 on an order of $20 or less is accepted but not applied**, and the quote says why. It is not an error, because the order may grow past $20 as the customer keeps building it, and it is checked again on every change, on submit and on update.
+10. **Entering both SAVE5 and ILOVEPIZZA is an error**, rather than silently picking the better one. The customer is told to choose one.
+11. **A discount can never take the order below $0.**
+12. **Promo codes ignore case and surrounding spaces; entering the same code twice counts once.** An unknown code is an error.
+13. **Limits:** 1 to 100 pizzas per line item, up to 50 line items, tip from $0 to $1,000 in whole cents, or 0% to 100%. Negative values are rejected.
+14. **The database is the single source of truth for pricing, tax included.** Sizes, topping categories, toppings, promo codes and the tax rate are all database rows. Tax started out as a setting in `appsettings.json` while every other price lived in the database. I regarded that as bad practice: pricing had two sources of truth, and changing the tax rate meant a config edit and a restart instead of a data change. So I moved it into the database, in a `LocationTaxRates` table. The spec says not to implement multiple locations, but a table keyed by location makes sense for tax and allows for that extensibility down the line. I named it so a developer can see at a glance that it only holds tax, not general location information. There's one row (`main`), and the `Pricing:LocationId` setting says which row this service uses. The validation limits (quantity, number of line items, tip caps) aren't prices, so they stay in `appsettings.json`.
+15. **Promo codes, sizes and toppings can be switched off.** Promo codes presumably won't be used forever, so each one has an `IsActive` flag that lets the restaurant disable it down the line, or reactivate it, without deleting it. Sizes and toppings have the same flag. An inactive item can't be ordered, and old orders that used it are unaffected.
 
 **Orders and lifecycle**
 
-14. **Cancelled is a fifth status.** The spec lists four, but a cancelled order needs a final state. Cancelling keeps the order record rather than deleting it.
-15. **Status only moves forward, one step at a time:** Not Started → Started → Ready for Pickup → Delivered. The kitchen can't skip a step or go back.
-16. **Updating an order replaces its entire contents** (PUT with the full order) and re-prices it with the current menu.
-17. **Totals are fixed when the order is submitted or updated.** Reading an order returns those stored totals; it is never re-priced.
-18. **A customer is never charged a total they weren't shown.** If prices changed after the page loaded, the submit is refused, and the page reloads prices and shows the new total for the customer to accept by submitting again. (An API client that leaves out `expectedTotalCents` is simply charged the current price.)
-19. **Promo codes aren't published.** The price list doesn't include them; each code is looked up when the customer applies it, so the list of valid codes can't be read from the menu. Codes could still be guessed one at a time; rate limiting is on the cut list.
-20. **The order ID is what lets someone see or change an order.** There are no customer accounts (per the brief), so anyone with the ID can see, change or cancel that order. IDs are random GUIDs, so they can't be guessed.
-21. **The kitchen endpoints have no authentication**, per the brief. To limit what that exposes, the kitchen's view of an order leaves out promo codes (the kitchen doesn't need them to make pizzas), and the customer site doesn't link to anything kitchen-related. Promo codes are never shown to a customer unless they typed them in: the price list doesn't include them, the page's code doesn't contain any, and each code is looked up only when entered. **This is not real protection:** the kitchen list still exposes every order ID, and an order ID is enough to read that order, codes included, through the customer endpoint. The fix is authentication for the kitchen endpoints, which is on the cut list.
-22. **Description format:** one line per line item, like `2 x Large pizza with Bacon, Pepperoni`. Toppings are listed alphabetically, and a pizza without toppings says `with no toppings`.
-23. **Idempotency keys never expire.** Fine for this exercise; see the cut list.
+16. **Cancelled is a fifth status.** The spec lists four statuses, but I added Cancelled rather than deleting a cancelled order. Retries are explicitly mentioned in the spec, and deleting would fit badly with them: a retried cancel would try to delete an order that no longer exists, and a customer who hit a timeout couldn't refresh and see that their order really was cancelled. Keeping the order with a Cancelled status means a repeated cancel is safe (it just returns the cancelled order) and leaves a clear record.
+17. **Status only moves forward, one step at a time:** Not Started → Started → Ready for Pickup → Delivered. The kitchen can't skip a step or go back.
+18. **Updating an order replaces its entire contents** (PUT with the full order) and re-prices it with the current menu.
+19. **Totals are fixed when the order is submitted or updated.** Reading an order returns those stored totals; it is never re-priced.
+20. **A customer is never charged a total they weren't shown.** If prices changed after the page loaded, the submit is refused, and the page reloads prices and shows the new total for the customer to accept by submitting again. (An API client that leaves out `expectedTotalCents` is simply charged the current price.)
+21. **Promo codes aren't published.** The price list doesn't include them; each code is looked up when the customer applies it, so the list of valid codes can't be read from the menu. Codes could still be guessed one at a time; rate limiting is on the cut list.
+22. **The order ID is what lets someone see or change an order.** There are no customer accounts (per the brief), so anyone with the ID can see, change or cancel that order. IDs are random GUIDs, so they can't be guessed.
+23. **The kitchen endpoints have no authentication**, per the brief. To limit what that exposes, the kitchen's view of an order leaves out promo codes (the kitchen doesn't need them to make pizzas), and the customer site doesn't link to anything kitchen-related. Promo codes are never shown to a customer unless they typed them in: the price list doesn't include them, the page's code doesn't contain any, and each code is looked up only when entered. **This is not real protection:** the kitchen list still exposes every order ID, and an order ID is enough to read that order, codes included, through the customer endpoint. The fix is authentication for the kitchen endpoints, which is on the cut list.
+24. **Description format:** one line per line item, like `2 x Large pizza with Bacon, Pepperoni`. Toppings are listed alphabetically, and a pizza without toppings says `with no toppings`.
+25. **Idempotency keys never expire.** Fine for this exercise; see the cut list.
 
 ## Design write-up
 
 ### Money and where pricing lives
 
-**Representation.** Money is held as integer cents (`long`) everywhere it is stored or added. Percentages are `decimal`. The only conversion back to whole cents is `Money.PercentOf`, which rounds to the nearest cent with halves rounded up. Converting to dollars happens only at the API boundary, and the API sends every amount in both forms: dollars for display and integer cents for arithmetic. The web UI reads only the cents fields and divides by 100 only to format them for display. So there is no floating-point arithmetic on money anywhere, in the service or the UI, and a future client that does add things up (for example, summing line items) gets exact results.
+**Representation.** I hold money as integer cents (`long`) everywhere it is stored or added. Percentages are `decimal`. The only conversion back to whole cents is `Money.PercentOf`, which rounds to the nearest cent with halves rounded up. Converting to dollars happens only at the API boundary, and the API sends every amount in both forms: dollars for display and integer cents for arithmetic. The web UI reads only the cents fields and divides by 100 only to format them for display. So there is no floating-point arithmetic on money anywhere, in the service or the UI, and a future client that does add things up (for example, summing line items) gets exact results.
 
-**Why integer cents rather than `decimal` in the database:** C#'s `decimal` is exact, but SQLite has no decimal type. EF Core stores `decimal` as TEXT there, so SQL can't compare, sort or sum amounts correctly. Integer cents are native to SQLite and exact. They also make "whole cents" impossible to break: a `long` can't hold a fraction of a cent, so every percentage has to go through the one rounding function before it can be stored. On a database with a real decimal type, `decimal(10,2)` would have been an equally reasonable choice.
+**Why integer cents rather than `decimal` in the database:** this was down to SQLite's limitations. C#'s `decimal` is exact, but SQLite has no decimal type, so EF Core stores `decimal` as TEXT, and SQL can't compare, sort or sum amounts correctly. Integer cents are native to SQLite and exact. A side benefit is that a `long` can't hold a fraction of a cent, so every percentage has to go through the one rounding function before it can be stored. On a database with a real decimal type, I'd have been just as happy with `decimal(10,2)`.
 
 **Calculation.** A single function, `OrderPricer.Calculate`, validates the order and prices it, in this order:
 1. Each pizza: base price plus each topping's percentage, then multiplied by quantity.
@@ -195,7 +199,7 @@ Each place the requirements left open, and what I decided.
 
 **It runs in both places: the browser for the running total, and the server as the authority.**
 
-My first version priced only on the server: the builder called `POST /api/orders/quote` after every change. That kept one implementation, but it costs a request per click. A busy evening, with many customers toggling toppings, becomes a flood of pricing requests, and if the service slows down the running total stalls with it. So now:
+My first version priced only on the server: the builder asked the service for a new price (`POST /api/orders/quote`) after every change. I decided this was a poorly scalable solution. The load grows with every click from every customer, so a busy evening of people toggling toppings turns into a flood of pricing requests, and if the service slows down, every customer's running total stalls with it. Instead, I had the front end calculate the price itself and submit what it calculated, and the service verifies it:
 
 1. **The builder loads the price list once** (`GET /api/menu`): sizes, topping percentages, tax rate and limits. When a customer applies a promo code, that one code's rule is fetched (`GET /api/promo-codes/{code}`).
 2. **It prices the order in the browser** with `pricing.js`, a line-by-line mirror of `OrderPricer.Calculate`: same steps, same per-step rounding, same validation messages. Money is integer cents, and percentages use exact integer arithmetic (JavaScript `BigInt`) rather than floating point. Editing an order makes no network requests at all.
@@ -251,12 +255,16 @@ Status changes go through one transition table, `OrderStatusTransitions`. Custom
 **Cut or faked:**
 - **No authentication**, per the brief. Anyone with an order ID can change that order, and the kitchen endpoints are open.
 - **The kitchen is manual** (a console app), not a timer, so a reviewer can control timing when trying the cancel race.
-- **`EnsureCreated` instead of migrations.** A schema change means deleting the database file.
+- **Who wins a tie between the customer and the kitchen.** If a customer cancels or changes an order at the same moment the kitchen starts it, the version check makes it first come, first served: exactly one wins, and the tests show either side can win a cancel race. I would generally make the kitchen the source of truth for order status instead. It's far worse for the kitchen to start making a pizza and then find it was cancelled than for a customer to miss cancelling at the last second. Ties like this need two requests within milliseconds of each other, so I left it as a low priority.
+- **An order that can never be submitted.** The browser and the server each calculate the price, and the 304 shared test cases keep them in step, but they can't cover every possible order. If some combination ever priced differently in the two places, that customer would be told "prices have changed" on every attempt and could never submit. The server already sends its correct total with the refusal, so given more time I'd have the page fall back to the server's total after one mismatch.
+- **The order being built isn't saved.** If the page is refreshed or the browser crashes, the customer starts over. In a real environment I'd keep it in `localStorage` and add a "Start new order" button. The page already keeps the last placed order's ID in `localStorage`, so it wouldn't be a significant effort to expand that.
+- **`EnsureCreated` instead of migrations.** In a real system I'd use migrations to keep a schema history, but it was unnecessary for a project of this size. The catch is that a schema change means deleting the database file.
+- **OpenAPI descriptions.** The document at `/openapi/v1.json` only has what's generated automatically. Given slightly more time I'd have written proper descriptions for the endpoints and their responses.
 - **Idempotency keys never expire,** and are stored as a column on the order rather than in a separate table.
 - **No Docker Compose;** the run scripts cover the "one command" requirement.
 - **The UI has no automated tests in the repo.**
 - **The service runs over HTTP only.** There's no HTTPS profile or redirection; a real deployment would put TLS in front of it.
-- **The pricing rules exist twice (C# and JavaScript).** The shared test cases keep them in step, but a change to the rules means editing both files. Next step: generate the JS from one definition, or run the C# pricer in the browser via WebAssembly.
+- **The pricing rules exist twice (C# and JavaScript).** The shared test cases keep them in step, but a change to the rules means editing both files. In a real deployment I would use a shared set of rules.
 - **No rate limiting,** for example on promo code lookups.
 
 **Next:**
@@ -271,7 +279,7 @@ Status changes go through one transition table, `OrderStatusTransitions`. Custom
 Run with `dotnet test PizzaWizard.slnx`, and `node --test PizzaWizard.Web/tests/pricing.test.mjs` for the browser pricer.
 
 **What I chose to test, and why:**
-- **Pricing matches the spec (`OrderPricerTests`, `MoneyTests`).** Pricing correctness was the top priority in the brief. Covered:
+- **Pricing matches the spec (`OrderPricerTests`, `MoneyTests`).** Pricing correctness was the top priority. Covered:
   - every size, and every topping category on every size
   - two full orders worked out by hand ($34.98 with SAVE5 and a 15% tip; $32.16 with ILOVEPIZZA)
   - SAVE5 at exactly $20.00 and just over it
@@ -311,15 +319,13 @@ Run with `dotnet test PizzaWizard.slnx`, and `node --test PizzaWizard.Web/tests/
   These are the lifecycle guarantees the design write-up promises, so they are tested through the real HTTP API.
 
 **Not covered:**
-- **The web UI as a whole.** Its pricing module is tested (above), but the page itself has no automated browser tests in the repo. I ran it in a headless browser against a stand-in API, including a price change partway through an order, but that harness isn't part of the repo.
+- **The web UI as a whole.** Its pricing module is tested (above), but the page itself has no automated browser tests in the repo. I tested it by hand, including a price change partway through an order (see the AI usage note), and it was also run in a headless browser against a stand-in API during development, but that harness isn't part of the repo.
 - **Real network timeouts.** Retries are tested by repeating requests, not by dropping connections.
 
 ## AI usage note
 
-> **TODO (Kyle): rewrite this in your own words before submitting. It must be accurate, and only you know some of it.**
+I used Claude to draft the data model, the API endpoints, the pricing code, the tests, and the web UI, working step by step from the spec and reviewing each step before moving on. I reviewed every decision in the Assumptions section and can stand behind each one. Several were my calls that changed the AI's first version: pricing in the browser with a check at submit instead of asking the server on every change, sending cents through the API, moving tax into the database, dropping the separate "No tip" option, a console app for the kitchen, and keeping promo codes out of anything a customer can see. I also had it build the README through the working process before editing it myself.
 
-I used Claude to draft the data model, the API endpoints, the pricing code, the tests, the web UI and this README, working step by step from the spec, and I reviewed each step before moving on.
+**One AI output I had to fix:** the initial tests Claude built had a faulty assertion. The helper `TestMenu.Quote` built its failure message even when the order was valid, and building that message read `Errors`, which is null for a valid order. So 23 pricing tests crashed instead of checking anything. I fixed this before continuing, so the message is only built when the order is actually invalid.
 
-**One AI output I had to fix:** in the first version of the tests, the helper `TestMenu.Quote` built its failure message before checking whether the order was valid. Building that message read `Errors`, which is null for a valid order, so 23 pricing tests crashed instead of checking anything. The test run's stack traces all pointed to that one line, and the fix was to build the message only when the order is actually invalid.
-
-**One thing I checked myself rather than trusting the AI:** that a price change between building an order and submitting it is caught, so a customer is never charged a total they weren't shown. With an order built in the browser, I changed the tax rate (at the time a `TaxPercent` setting in `appsettings.json`; it now lives in the `LocationTaxRates` table), restarted the order service without refreshing the page, and pressed Place order. The first time, the order went straight through at the new price with no warning, even though the automated tests passed. That led to two fixes: the web UI now sends `Cache-Control: no-cache` so the browser can't keep running an old copy of the page's scripts, and a price change picked up in the background now blocks Place order until the customer acknowledges the new total. On the retry, the submit was refused and the page showed the customer the new total to review before ordering.
+**One thing I checked myself rather than trusting the AI:** that a price change between building an order and submitting it is caught, so a customer is never charged a total they weren't shown. With an order built in the browser, I changed the tax rate (at the time a `TaxPercent` setting in `appsettings.json`; it now lives in the `LocationTaxRates` table), restarted the order service without refreshing the page, and pressed Place order. The first time, the order went straight through at the new price with no warning, even though the automated tests passed. That led to two fixes: the web UI now sends `Cache-Control: no-cache`, so the browser can't keep running an old copy of the page's scripts, and a price change picked up in the background now blocks Place order until the customer acknowledges the new total. On the retry, the submit was refused and the page showed the new total for the customer to review before ordering.
