@@ -1,6 +1,6 @@
 # PizzaWizard
 
-A pizza order builder and the order service it talks to, built for the *Pizza-Driven Development* take-home.
+A pizza order builder and the order service it talks to.
 
 **Time spent:** 3 hours on the code and testing, plus about 15 minutes polishing this README.
 
