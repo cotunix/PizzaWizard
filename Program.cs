@@ -18,6 +18,12 @@ builder.Services.AddDbContext<PizzaWizardDbContext>(options =>
 builder.Services.Configure<PricingOptions>(builder.Configuration.GetSection(PricingOptions.SectionName));
 builder.Services.AddScoped<OrderPricer>();
 
+// The order builder (PizzaWizard.Web) runs as a separate process on its own origin.
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+    ?? ["http://localhost:5200"];
+builder.Services.AddCors(o => o.AddDefaultPolicy(policy =>
+    policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
+
 // Enums as strings in JSON ("NotStarted", "Percent") rather than numbers.
 builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -38,6 +44,7 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+app.UseCors();
 app.UseHttpsRedirection();
 
 app.MapMenuEndpoints();

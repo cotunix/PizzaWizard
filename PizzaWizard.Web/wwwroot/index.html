@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PizzaWizard – Order builder</title>
+  <link rel="stylesheet" href="/css/site.css">
+  <script type="module" src="/js/builder.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <h1>PizzaWizard</h1>
+    <nav>
+      <a href="/" aria-current="page">Order</a>
+      <a href="/kitchen.html">Kitchen</a>
+    </nav>
+  </header>
+
+  <main>
+    <p id="menu-error" class="error" role="alert"></p>
+
+    <section id="order-view" class="card order-view" hidden aria-live="polite"></section>
+
+    <div class="layout">
+      <section class="card builder">
+        <h2 id="builder-title">Build your order</h2>
+        <p id="lines-error" class="error"></p>
+        <div id="lines"></div>
+        <button type="button" id="add-line" class="secondary">+ Add a pizza</button>
+
+        <fieldset class="group">
+          <legend>Tip</legend>
+          <div class="radio-row">
+            <label><input type="radio" name="tip-type" value="None" checked> No tip</label>
+            <label><input type="radio" name="tip-type" value="Amount"> Dollar amount</label>
+            <label><input type="radio" name="tip-type" value="Percent"> Percent of bill</label>
+          </div>
+          <div class="tip-input">
+            <span id="tip-prefix" class="affix" hidden>$</span>
+            <input id="tip-value" type="text" inputmode="decimal" autocomplete="off" disabled aria-label="Tip value">
+            <span id="tip-suffix" class="affix" hidden>%</span>
+          </div>
+          <p class="error" id="tip-error"></p>
+        </fieldset>
+
+        <fieldset class="group">
+          <legend>Promo code</legend>
+          <form id="promo-form" class="inline-form">
+            <input id="promo-input" type="text" autocomplete="off" placeholder="e.g. ILOVEPIZZA" aria-label="Promo code">
+            <button type="submit" class="secondary">Apply</button>
+          </form>
+          <div id="promo-chips" class="chips"></div>
+          <p class="error" id="promo-message"></p>
+          <p class="error" id="promo-error"></p>
+          <p class="note" id="promo-notes"></p>
+        </fieldset>
+      </section>
+
+      <aside class="card summary">
+        <h2>Order total</h2>
+        <div id="totals" aria-live="polite"></div>
+        <button type="button" id="describe-btn" class="link">Describe order</button>
+        <pre id="description" class="description" hidden></pre>
+        <button type="button" id="submit-btn" class="primary" disabled>Place order</button>
+        <button type="button" id="discard-btn" class="secondary" hidden>Discard changes</button>
+        <p id="submit-status" role="status"></p>
+      </aside>
+    </div>
+
+    <section class="card">
+      <h2>Check on an order</h2>
+      <form id="lookup-form" class="inline-form">
+        <input id="lookup-input" type="text" placeholder="Order ID" aria-label="Order ID" autocomplete="off">
+        <button type="submit" class="secondary">Look up</button>
+      </form>
+      <p id="lookup-message" class="error"></p>
+    </section>
+  </main>
+</body>
+</html>
