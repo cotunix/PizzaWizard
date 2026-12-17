@@ -83,7 +83,9 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .error { color: var(--accent); margin: 0.25rem 0 0; }
 .error:empty, .note:empty, #submit-status:empty, #order-message:empty { display: none; }
 .note { color: var(--warn); margin: 0.25rem 0 0; }
-.price-notice { margin: 0; padding: 0.75rem; border-radius: 6px; background: #fff3e0; border: 1px solid #f0c27b; color: #6b4300; }
+.price-notice { margin: 0; padding: 0.75rem; border-radius: 6px; background: #fff3e0; border: 1px solid #f0c27b; color: #6b4300; display: grid; gap: 0.5rem; }
+.price-notice p { margin: 0; }
+.price-notice button { justify-self: start; }
 .muted { color: var(--muted); }
 
 .order-view { border-left: 6px solid var(--accent); display: grid; gap: 0.5rem; }

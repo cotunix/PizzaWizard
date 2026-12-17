@@ -20,6 +20,7 @@ const state = {
   catalog: null,          // the price list indexed for pricing.js
   promoRules: new Map(),  // code -> rule, looked up when the customer applies a code
   pricesCheckedAt: 0,
+  priceReviewNeeded: false, // prices changed in the background; the customer must acknowledge before ordering
   lines: [],              // { key, sizeId, quantity (as typed), toppingIds: Set }
   tipType: "Amount",
   tipValues: { ...TIP_DEFAULTS }, // what the customer typed for each mode, so switching back keeps it
@@ -112,12 +113,28 @@ function wireEvents() {
   // Coming back to a tab that's been open a while: check for new prices (a 304 if unchanged).
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && state.menu && Date.now() - state.pricesCheckedAt > PRICE_CHECK_AFTER_MS) {
-      reloadPrices().then(({ before, after }) => {
-        if (before !== null && after !== null && before !== after) {
-          setPriceNotice(`Prices were updated while you were away. Your total is now ${formatCents(after)} (it was ${formatCents(before)}).`);
-        }
+      reloadPrices().then(({ before, after, dropped, removedItems }) => {
+        const totalChanged = before !== null && after !== null && before !== after;
+        if (!totalChanged && !dropped.length && !removedItems) return;
+
+        // Don't let the new total slip by: ordering is blocked until the customer says they've seen it.
+        const notes = [];
+        if (totalChanged) notes.push(`Prices were updated while you were away. Your total is now ${formatCents(after)} (it was ${formatCents(before)}).`);
+        if (dropped.length) notes.push(`${dropped.join(", ")} is no longer available and was removed.`);
+        if (removedItems) notes.push("Some items are no longer on the menu and were removed.");
+        state.priceReviewNeeded = true;
+        setPriceNotice(notes.join(" "), { requireAcknowledgement: true });
+        renderSummary();
       }).catch(() => { /* keep the current prices; the server still checks at submit */ });
     }
+  });
+
+  $("#price-notice").addEventListener("click", (e) => {
+    if (!e.target.closest("[data-action='ack-prices']")) return;
+    state.priceReviewNeeded = false;
+    setPriceNotice("");
+    renderSummary();
+    $("#submit-btn").focus();
   });
 
   $("#describe-btn").addEventListener("click", () => {
@@ -157,6 +174,7 @@ function resetBuilder() {
   state.tipValues = { ...TIP_DEFAULTS };
   state.promoCodes = [];
   state.editingOrderId = null;
+  state.priceReviewNeeded = false;
   $("#promo-input").value = "";
   $("#promo-message").textContent = "";
   recompute();
@@ -368,9 +386,12 @@ async function addPromo(raw) {
   renderSummary();
 }
 
-function setPriceNotice(text) {
+function setPriceNotice(text, { requireAcknowledgement = false } = {}) {
   const el = $("#price-notice");
-  el.textContent = text;
+  el.innerHTML = text
+    ? `<p>${escapeHtml(text)}</p>` +
+      (requireAcknowledgement ? `<button type="button" class="secondary" data-action="ack-prices">OK, I've reviewed the new total</button>` : "")
+    : "";
   el.hidden = !text;
 }
 
@@ -458,7 +479,7 @@ async function handlePriceChanged(problem, shownTotal) {
 }
 
 function canSubmit() {
-  return Boolean(state.quote) && !state.busy && !state.errors;
+  return Boolean(state.quote) && !state.busy && !state.errors && !state.priceReviewNeeded;
 }
 
 function setSubmitStatus(text, isError = false) {
@@ -663,7 +684,9 @@ function renderSummary() {
   const submitBtn = $("#submit-btn");
   submitBtn.disabled = !canSubmit();
   const label = state.editingOrderId ? "Save changes" : "Place order";
-  submitBtn.textContent = q ? `${label} · ${formatCents(q.totals.totalCents)}` : label;
+  submitBtn.textContent = state.priceReviewNeeded
+    ? "Review the new total above first"
+    : q ? `${label} · ${formatCents(q.totals.totalCents)}` : label;
   $("#discard-btn").hidden = !state.editingOrderId;
 }
 
