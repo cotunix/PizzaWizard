@@ -2,4 +2,5 @@
   <Project Path="PizzaWizard.csproj" />
   <Project Path="PizzaWizard.Tests/PizzaWizard.Tests.csproj" />
   <Project Path="PizzaWizard.Web/PizzaWizard.Web.csproj" />
+  <Project Path="PizzaWizard.Kitchen/PizzaWizard.Kitchen.csproj" />
 </Solution>

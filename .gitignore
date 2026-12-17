@@ -6,3 +6,4 @@ bin/
 .vs/
 *.user
 TestResults/
+logs/

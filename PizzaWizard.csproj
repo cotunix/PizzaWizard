@@ -17,10 +17,10 @@
 
   <!-- The test project and the front end live in subfolders; keep their files out of this project's build. -->
   <ItemGroup>
-    <Compile Remove="PizzaWizard.Tests/**;PizzaWizard.Web/**" />
-    <Content Remove="PizzaWizard.Tests/**;PizzaWizard.Web/**" />
-    <None Remove="PizzaWizard.Tests/**;PizzaWizard.Web/**" />
-    <EmbeddedResource Remove="PizzaWizard.Tests/**;PizzaWizard.Web/**" />
+    <Compile Remove="PizzaWizard.Tests/**;PizzaWizard.Web/**;PizzaWizard.Kitchen/**" />
+    <Content Remove="PizzaWizard.Tests/**;PizzaWizard.Web/**;PizzaWizard.Kitchen/**" />
+    <None Remove="PizzaWizard.Tests/**;PizzaWizard.Web/**;PizzaWizard.Kitchen/**" />
+    <EmbeddedResource Remove="PizzaWizard.Tests/**;PizzaWizard.Web/**;PizzaWizard.Kitchen/**" />
   </ItemGroup>
 
 </Project>

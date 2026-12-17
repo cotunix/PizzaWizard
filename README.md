@@ -6,9 +6,10 @@ A pizza order builder and the order service it talks to, built for the *Pizza-Dr
 |---|---|---|
 | **Order service** | ASP.NET Core minimal API, EF Core, SQLite | repo root (`PizzaWizard.csproj`) |
 | **Order builder** | Static HTML/JS web UI served by its own small ASP.NET Core process | `PizzaWizard.Web/` |
+| **Kitchen console** | Console app for the restaurant side: advances orders with a key press | `PizzaWizard.Kitchen/` |
 | **Tests** | xUnit: pricing and status unit tests, plus HTTP tests against the real API | `PizzaWizard.Tests/` |
 
-The builder and the service are separate processes that talk only over HTTP. The builder does no pricing itself; every number it shows comes from the service.
+The builder, the kitchen console and the service are separate processes that talk only over HTTP. The builder does no pricing itself; every number it shows comes from the service.
 
 ## Running it
 
@@ -23,9 +24,15 @@ run
 ./run.sh
 ```
 
-Both scripts build the solution, start the service on **http://localhost:5135** and the builder on **http://localhost:5200**, and stop both on Ctrl+C. The kitchen page (how order status is advanced) is at **http://localhost:5200/kitchen.html**.
+Both scripts:
+1. Build the solution.
+2. Start the order service on **http://localhost:5135** and the order builder on **http://localhost:5200** in the background, with their output going to `logs/api.log` and `logs/web.log`.
+3. Open the order builder in your browser.
+4. Run the **kitchen console** in the terminal.
 
-To start them separately instead: `dotnet run` in the repo root, and `dotnet run --project PizzaWizard.Web` in a second terminal.
+Press **Q** in the kitchen console (or Ctrl+C) to stop all three. Add `-NoKitchen` (Windows) or `--no-kitchen` (macOS/Linux) to run just the service and the builder.
+
+To start them separately instead, use three terminals: `dotnet run` in the repo root, `dotnet run --project PizzaWizard.Web`, and `dotnet run --project PizzaWizard.Kitchen`.
 
 **Run the tests:**
 ```
@@ -102,7 +109,23 @@ Content-Type: application/json
 ```
 Allowed moves: `NotStarted → Started → ReadyForPickup → Delivered`, plus `NotStarted → Cancelled`. Anything else returns `409`. Asking for the status the order already has returns `200` and changes nothing, so retries are safe.
 
-**How the restaurant side is simulated:** the kitchen page in the web UI lists orders and has one button per order to move it to the next status, using the endpoint above. You can also call the endpoint directly, for example from `PizzaWizard.http`.
+**How the restaurant side is simulated:** with the **kitchen console** (`PizzaWizard.Kitchen`), which the run scripts start in your terminal. It's an ordinary client of the order service: it lists the active orders, oldest first, numbered 1–9, and refreshes every 2 seconds.
+
+```
+Key Placed    Order     Status                 Total  Press key to    Pizzas
+[1] 12:41 PM  a8c9ccc3  Not started           $34.98  start           2 x Large pizza with Bacon, Pepperoni
+                                                                      1 x Small pizza with no toppings
+[2] 12:43 PM  71208a8e  Started                $5.33  mark ready      1 x Small pizza with no toppings
+```
+
+| Key | Does |
+|---|---|
+| **1–9** | Move that order to its next status (Not started → Started → Ready for pickup → Delivered) |
+| **F** | Show or hide recently delivered and cancelled orders |
+| **R** | Refresh now |
+| **Q** | Quit (the run scripts then stop the service and the builder too) |
+
+If the customer cancelled an order since the last refresh, pressing its key shows the service's `409` message instead of starting it. The same is available in a browser at **http://localhost:5200/kitchen.html**, or by calling the endpoint above directly, for example from `PizzaWizard.http`.
 
 ## Assumptions
 
@@ -200,7 +223,7 @@ Status changes go through one transition table, `OrderStatusTransitions`. Custom
 
 **Cut or faked:**
 - **No authentication**, per the brief. Anyone with an order ID can change that order, and the kitchen endpoints are open.
-- **The kitchen is a manual page**, not a timer, so a reviewer can control timing when trying the cancel race.
+- **The kitchen is manual** (a console app and a web page), not a timer, so a reviewer can control timing when trying the cancel race.
 - **`EnsureCreated` instead of migrations.** A schema change means deleting the database file.
 - **Idempotency keys never expire,** and are stored as a column on the order rather than in a separate table.
 - **No Docker Compose;** the run scripts cover the "one command" requirement.
